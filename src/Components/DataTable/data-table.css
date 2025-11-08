@@ -1,0 +1,33 @@
+.data-table {
+    border: 1px solid #aeaeae;
+    color: #111;
+    width: 100%;
+    border-radius: 5px;
+    .data-table-header {
+        font-weight: bold;
+        .data-table-row {
+            .data-table-cell {
+                padding: 20px 10px;
+            }
+        }
+    }
+    .data-table-row {
+        .data-table-cell {
+            margin: 0px;
+            padding: 10px;
+            border-bottom: 1px solid #aeaeae;
+            text-align: left;
+            border-spacing: 0;
+        }
+    }
+    .data-table-body {
+        .data-table-row:last-child {
+            .data-table-cell {
+                border-bottom: none;
+            }
+        }
+        .data-table-row:hover {
+            background: rgba(4,169,245,.05)
+        }
+    }
+}

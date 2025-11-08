@@ -1,0 +1,16 @@
+.action-row {
+    display: flex;
+    align-items: center;
+    justify-content:flex-start;
+    font-size: 20px;
+    color: #000;
+    padding: 10px;
+    padding-left: 0px;
+    .action-row-button, .action-row-button:visited {
+     
+        margin-right: 10px;
+    }
+    .action-row-button:last-child {
+        margin-right: 0px;
+    }
+}

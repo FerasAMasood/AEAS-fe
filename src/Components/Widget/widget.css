@@ -1,0 +1,23 @@
+.widget {
+    border: 1px solid #666;
+    border-radius: 5px;
+    padding: 0px;
+    .widget-title {
+        border-bottom: 1px solid #666;
+        padding: 0px 10px;
+    }
+    .widget-body{
+        padding: 10px 20px;
+    }
+    .widget-body ul {
+        list-style : none;
+        padding: 0px;
+    } 
+    .widget-body ul li {
+        margin: 5px 0px;
+        font-family: 'Times New Roman', Times, serif;
+        font-size: 18px;
+    } 
+
+}
+

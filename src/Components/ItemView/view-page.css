@@ -1,0 +1,33 @@
+
+/* .view-page .item-details div {
+    padding: 10px 0px;
+    font-size: 18px;
+}
+.view-page .item-details div span:first-child {
+    font-weight: bold;
+    margin-right: 10px;
+    width: 220px;
+    display: inline-block;
+} */
+
+.view-page {
+    .item-details {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        .details-row {
+            display: grid;
+            grid-template-columns: max-content auto;
+            padding: 10px;
+            .details-header {
+                font-weight: bold;
+                padding: 10px;
+            }
+            .details-data {
+                font-weight: normal;
+                text-align: left;
+                padding: 10px;
+            }
+        }
+    }
+}

@@ -1,0 +1,51 @@
+form {
+    width: 50%;
+}
+form label {
+    display: block;
+    margin-bottom: 10px;
+} 
+form .input-group {
+    margin: 10px;
+    flex-direction: column;
+}
+/* form input {
+    padding: 10px;
+    font-size: 20px;
+    margin-bottom: 10px;
+} */
+/* form input[type='text'], form input[type='number'], form input[type='date'] {
+    height: 30px;
+    width: 30%;
+    font-size: 16px;
+    border-radius: 5px;
+} */
+textarea, input, select, button {
+    padding: 10px;
+    font-size: 16px;
+    border-radius: 5px;
+    border:1px solid #ccc;
+    margin-left: 5px;
+}
+textarea {
+    padding: 15px 10px;
+}
+button {
+    font-size: 13px;
+}
+form input[type='submit']:hover {
+    border: 1px solid #038fcf;
+    background-color: #038fcf;
+}
+form .form-error {
+    margin: 0px;
+    font-size: 12px;
+    color: red;
+}
+td {
+    border: 1px solid black;
+    padding: 10px 5px;
+}
+table {
+    width: 70%;
+}

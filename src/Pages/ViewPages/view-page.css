@@ -1,0 +1,11 @@
+
+.view-page .details div {
+    padding: 10px 0px;
+    font-size: 18px;
+}
+.view-page .details div span:first-child {
+    font-weight: bold;
+    margin-right: 10px;
+    width: 220px;
+    display: inline-block;
+}

@@ -35,6 +35,8 @@ api.interceptors.response.use(
 );
 
 export type BlockType = "introduction" | "abbreviations" | "summary" | "tariffs" | "subsection";
+export type SubsectionType = "text" | "images" | "pdf";
+export type SectionType = "fixed" | "dynamic";
 
 export interface Document {
   id: number;
@@ -45,15 +47,33 @@ export interface Document {
   updated_at?: string;
 }
 
+export interface DocumentSection {
+  id: number;
+  document_id: number;
+  title: string;
+  section_type: SectionType;
+  fixed_type?: string | null; // 'summary', 'introduction', 'abbreviations', 'tariffs', 'bills'
+  position: number;
+  created_by?: number | null;
+  updated_by?: number | null;
+  subsections?: DocumentSubsection[];
+  created_at?: string;
+  updated_at?: string;
+}
+
 export interface DocumentSubsection {
   id: number;
   document_id: number;
+  section_id?: number | null;
   title?: string | null;
   slug?: string | null;
+  subsection_type: SubsectionType;
   content_html: string;
   images: string[] | null;
+  pdf_file?: string | null;
   position: number;
   is_published: boolean;
+  section?: DocumentSection;
 }
 
 export interface DocumentBlock {
@@ -68,6 +88,7 @@ export interface DocumentBlock {
 export interface DocumentWithRels extends Document {
   blocks: DocumentBlock[];
   subsections: DocumentSubsection[];
+  sections: DocumentSection[];
 }
 
 // ---- Documents
@@ -100,25 +121,192 @@ export async function deleteDocument(id: number) {
   await api.delete(`/documents/${id}`);
 }
 
+// ---- Sections
+export async function listSections(documentId: number) {
+  const res = await api.get(`/documents/${documentId}/sections`);
+  return res.data as DocumentSection[];
+}
+
+export async function createSection(documentId: number, payload: { title: string; section_type?: SectionType }) {
+  const res = await api.post(`/documents/${documentId}/sections`, payload);
+  return res.data as DocumentSection;
+}
+
+export async function updateSection(documentId: number, sectionId: number, payload: { title: string }) {
+  const res = await api.put(`/documents/${documentId}/sections/${sectionId}`, payload);
+  return res.data as DocumentSection;
+}
+
+export async function deleteSection(documentId: number, sectionId: number) {
+  await api.delete(`/documents/${documentId}/sections/${sectionId}`);
+}
+
+export async function setSectionOrder(documentId: number, sectionIds: number[]) {
+  const res = await api.put(`/documents/${documentId}/sections/order`, { sections: sectionIds });
+  return res.data as DocumentSection[];
+}
+
+// Helper function to resize image to A4 width (600px) while maintaining aspect ratio
+function resizeImageForA4(file: File, maxWidth: number = 600): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const img = new Image();
+      img.onload = () => {
+        // Calculate new dimensions maintaining aspect ratio
+        let width = img.width;
+        let height = img.height;
+        
+        // Only resize if image is larger than max width
+        if (width > maxWidth) {
+          const ratio = maxWidth / width;
+          width = maxWidth;
+          height = height * ratio;
+        }
+        
+        // Create canvas and resize
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        
+        if (!ctx) {
+          reject(new Error('Could not get canvas context'));
+          return;
+        }
+        
+        // Use high-quality image rendering
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        
+        // Draw resized image
+        ctx.drawImage(img, 0, 0, width, height);
+        
+        // Convert to base64 with good quality (0.92 is a good balance between quality and size)
+        const base64 = canvas.toDataURL('image/jpeg', 0.92);
+        resolve(base64);
+      };
+      img.onerror = () => reject(new Error('Failed to load image'));
+      img.src = e.target?.result as string;
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
+// Helper function to convert File to base64 (with resizing for images)
+function fileToBase64(file: File): Promise<string> {
+  // Check if it's an image file
+  if (file.type.startsWith('image/')) {
+    return resizeImageForA4(file);
+  }
+  
+  // For non-image files, convert directly
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = reader.result as string;
+      resolve(result);
+    };
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });
+}
+
 // ---- Subsections
 export async function addSubsection(documentId: number, payload: {
+  section_id: number;
   title?: string | null;
   slug?: string | null;
-  content_html: string;
-  images?: string[];
+  subsection_type: SubsectionType;
+  content_html?: string;
+  images?: Array<{ file: File; caption?: string }>;
+  pdf_file?: File;
   is_published?: boolean;
 }) {
-  const res = await api.post(`/documents/${documentId}/subsections`, payload);
+  const formData = new FormData();
+  formData.append('section_id', payload.section_id.toString());
+  if (payload.title) formData.append('title', payload.title);
+  if (payload.slug) formData.append('slug', payload.slug);
+  formData.append('subsection_type', payload.subsection_type);
+  if (payload.content_html) formData.append('content_html', payload.content_html);
+  
+  // Convert images to base64 and send as JSON
+  if (payload.images && payload.images.length > 0) {
+    const imagesBase64 = await Promise.all(
+      payload.images.map(async (imageData) => {
+        const base64 = await fileToBase64(imageData.file);
+        return {
+          base64: base64,
+          caption: imageData.caption || null
+        };
+      })
+    );
+    formData.append('images', JSON.stringify(imagesBase64));
+  } else if (payload.images !== undefined) {
+    // Send empty array if images is explicitly set to empty array
+    formData.append('images', JSON.stringify([]));
+  }
+  
+  if (payload.pdf_file) formData.append('pdf_file', payload.pdf_file);
+  if (payload.is_published !== undefined) formData.append('is_published', payload.is_published.toString());
+
+  const res = await api.post(`/documents/${documentId}/subsections`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
   return res.data as DocumentSubsection;
 }
 
-export async function updateSubsection(documentId: number, subsectionId: number, payload: Partial<Omit<DocumentSubsection, "id" | "document_id" | "position">>) {
-  const res = await api.put(`/documents/${documentId}/subsections/${subsectionId}`, payload);
+export async function updateSubsection(documentId: number, subsectionId: number, payload: Partial<{
+  title: string | null;
+  slug: string | null;
+  subsection_type: SubsectionType;
+  content_html: string;
+  images: Array<{ file: File; caption?: string }>;
+  pdf_file: File;
+  section_id: number;
+}>) {
+  const formData = new FormData();
+  if (payload.title !== undefined) formData.append('title', payload.title || '');
+  if (payload.slug !== undefined) formData.append('slug', payload.slug || '');
+  if (payload.subsection_type) formData.append('subsection_type', payload.subsection_type);
+  if (payload.content_html !== undefined) formData.append('content_html', payload.content_html);
+  
+  // Convert images to base64 and send as JSON
+  if (payload.images !== undefined) {
+    if (payload.images.length > 0) {
+      const imagesBase64 = await Promise.all(
+        payload.images.map(async (imageData) => {
+          const base64 = await fileToBase64(imageData.file);
+          return {
+            base64: base64,
+            caption: imageData.caption || null
+          };
+        })
+      );
+      formData.append('images', JSON.stringify(imagesBase64));
+    } else {
+      // Send empty array if images is explicitly set to empty array
+      formData.append('images', JSON.stringify([]));
+    }
+  }
+  
+  if (payload.pdf_file) formData.append('pdf_file', payload.pdf_file);
+  if (payload.section_id !== undefined) formData.append('section_id', payload.section_id.toString());
+
+  const res = await api.put(`/documents/${documentId}/subsections/${subsectionId}`, formData, {
+    headers: { 'Content-Type': 'multipart/form-data' }
+  });
   return res.data as DocumentSubsection;
 }
 
 export async function deleteSubsection(documentId: number, subsectionId: number) {
   await api.delete(`/documents/${documentId}/subsections/${subsectionId}`);
+}
+
+export async function setSubsectionOrder(documentId: number, subsectionIds: number[]) {
+  const res = await api.put(`/documents/${documentId}/subsections/order`, { subsections: subsectionIds });
+  return res.data;
 }
 
 // ---- Ordering

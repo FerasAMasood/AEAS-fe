@@ -14,12 +14,14 @@ interface Ebill {
   property_id: number;
   date: string;
   value: number;
+  energy_consumption_kwh: number;
 }
 
 interface ValidationErrors {
   property_id?: string[];
   date?: string[];
   value?: string[];
+  energy_consumption_kwh?: string[];
   [key: string]: string[] | undefined;
 }
 
@@ -38,6 +40,7 @@ const EditEbillForm: React.FC = () => {
     property_id: "",
     date: "",
     value: "",
+    energy_consumption_kwh: "",
   });
 
   const token =
@@ -77,6 +80,7 @@ const EditEbillForm: React.FC = () => {
             property_id: data.property_id.toString(),
             date: data.date,
             value: data.value.toString(),
+            energy_consumption_kwh: data.energy_consumption_kwh?.toString() ?? "",
           });
           setLoading(false);
         })
@@ -110,6 +114,13 @@ const EditEbillForm: React.FC = () => {
       }
     }
 
+    if (formData.energy_consumption_kwh) {
+      const numEnergy = parseFloat(formData.energy_consumption_kwh);
+      if (isNaN(numEnergy) || numEnergy < 0) {
+        newErrors.energy_consumption_kwh = ["Energy consumption must be a number greater than or equal to 0"];
+      }
+    }
+
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
   };
@@ -135,6 +146,7 @@ const EditEbillForm: React.FC = () => {
           property_id: parseInt(formData.property_id),
           date: formData.date,
           value: parseFloat(formData.value),
+          energy_consumption_kwh: parseFloat(formData.energy_consumption_kwh),
         }),
       });
 
@@ -155,6 +167,9 @@ const EditEbillForm: React.FC = () => {
     } catch (error: any) {
       console.error("Error updating ebill:", error);
       showNotification(error?.message ?? "Failed to update ebill", 'error');
+      setSubmitting(false);
+      return;
+    } finally {
       setSubmitting(false);
     }
   };
@@ -217,7 +232,7 @@ const EditEbillForm: React.FC = () => {
         </div>
 
         <div className="input-group">
-          <label htmlFor="value">Value *</label>
+          <label htmlFor="value">Cost (₪) *</label>
           <input
             type="number"
             id="value"
@@ -229,6 +244,22 @@ const EditEbillForm: React.FC = () => {
           />
           {getError("value") && (
             <p className="form-error">{getError("value")}</p>
+          )}
+        </div>
+
+        <div className="input-group">
+          <label htmlFor="energy_consumption_kwh">Energy Consumption (kWh)</label>
+          <input
+            type="number"
+            id="energy_consumption_kwh"
+            step="0.01"
+            min="0"
+            value={formData.energy_consumption_kwh}
+            onChange={(e) => setFormData({ ...formData, energy_consumption_kwh: e.target.value })}
+            placeholder="450.75"
+          />
+          {getError("energy_consumption_kwh") && (
+            <p className="form-error">{getError("energy_consumption_kwh")}</p>
           )}
         </div>
 

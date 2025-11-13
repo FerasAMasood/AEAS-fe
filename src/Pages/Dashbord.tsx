@@ -1,6 +1,7 @@
 import React from "react";
 import { useQuery } from "react-query";
 import { getAuthHeaders } from "../utils/auth";
+import PageTitle from "../Components/PageTitle";
 
 const fetchData = async (endPoint: string) => {
   const response = await fetch(`http://localhost:8000/api/${endPoint}`, {
@@ -33,6 +34,7 @@ function Dashbord() {
   } = useQuery(`categories`, () => fetchData("lookups-search/?lookup_table=property_devices&lookup_field=device_category"));
   return (
     <div>
+      <PageTitle title="Dashboard" />
       <h1>System Dashboard</h1>
       <div style={{ marginTop: "20px", display: "flex", gap: "10px", borderRadius: "15px", border:"1px solid #ccc", padding: "20px" }}>
         <button

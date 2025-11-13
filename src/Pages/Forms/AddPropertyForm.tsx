@@ -6,6 +6,7 @@ import { PropertySchema } from "../../Schemas/PropertySchema";
 import { useMutation } from "react-query";
 import "./forms.css";
 import { api } from "../../api";
+import PageTitle from "../../Components/PageTitle";
 type FormValues = {
   property_name: string;
   property_type: 'warehouse' | 'apartment' | 'separate house' | 'building';
@@ -84,6 +85,7 @@ function AddpropertyForm() {
   };
   return (
     <div>
+      <PageTitle title="Add Property" />
       <h2>Add Property</h2>
       <form onSubmit={(handleSubmit(onSubmit))}>
       <div className="input-group">

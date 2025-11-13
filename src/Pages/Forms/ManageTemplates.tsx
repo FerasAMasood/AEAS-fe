@@ -51,7 +51,7 @@ After completing the data collection, the analysis of the electricity bills bega
         />
         <button
           onClick={saveReportSummary}
-          className="px-4 py-2 bg-blue-500 text-white rounded hover:bg-blue-600"
+          className="px-4 py-2 bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
         >
           Save Summary
         </button>
@@ -68,7 +68,7 @@ After completing the data collection, the analysis of the electricity bills bega
         />
         <button
           onClick={saveReportIntroduction}
-          className="px-4 py-2 bg-green-500 text-white rounded hover:bg-green-600"
+          className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 transition-colors"
         >
           Save Introduction
         </button>

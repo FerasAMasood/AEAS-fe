@@ -6,7 +6,7 @@ const Navbar: React.FC<{ menuItems: any }> = ({ menuItems }) => {
     <ul className="menu">
       {menuItems.map((menuItem: any) => (
         <li key={menuItem.to} className="menu-item">
-          <Link className='menu-link' to={menuItem.to}>
+          <Link className='menu-link flex' to={menuItem.to}>
             {menuItem.icon}
             <span className="menu-text">{menuItem.text}</span>
           </Link>

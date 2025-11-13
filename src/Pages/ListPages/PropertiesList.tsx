@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import { MdAdd } from "react-icons/md";
 import ListWrapper from "../../Components/ListWrapper.tsx/ListWrapper";
 import ActionRow from "../../Components/ActionRow/ActionRow";
+import PageTitle from "../../Components/PageTitle";
 
 export type Property = {
   id: string;
@@ -29,7 +30,7 @@ const getColumns = () => {
 
     columnHelper.accessor("reports", {
       header: () => <span>Audit Report</span>,
-      cell: (info) => {const reports = info.getValue(); const lastReport = (reports.length) ? reports[reports.length - 1] : null; console.log(lastReport); return lastReport ? (<><a href={'/add-report/'+info.row.original.id+"/"+lastReport.id}>{lastReport.report_title} by {lastReport.auditor_name}</a><button style={{display: "none"}} onClick={() => {return; handleGeneratePdf(lastReport.id)}} className="btn btn-primary">Create PDF</button></>) : <a href={'/add-report/'+info.row.original.id}>Start Auditing</a>;},
+      cell: (info) => {const reports = info.getValue(); const lastReport = (reports.length) ? reports[reports.length - 1] : null; console.log(lastReport); return lastReport ? (<><a href={'/reports/report-builder/'+lastReport.id}>{lastReport.report_title} by {lastReport.auditor_name}</a><button style={{display: "none"}} onClick={() => {return; handleGeneratePdf(lastReport.id)}} className="btn btn-primary">Create PDF</button></>) : <a href={'/add-report/'+info.row.original.id}>Start Auditing</a>;},
     }),
     columnHelper.display({
       id: "actions",
@@ -42,6 +43,7 @@ const getColumns = () => {
 function PropertiesList() {
   return (
     <div>
+      <PageTitle title="Properties" />
       <h2>Properties List</h2>
       <Link className="add-entry" to='add'><MdAdd /> Add property</Link>
       <ListWrapper

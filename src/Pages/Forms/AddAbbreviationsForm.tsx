@@ -94,10 +94,10 @@ const AddAbbreviationsForm: React.FC<AddAbbreviationsFormProps> = ({ reportId })
           className="mt-1"
         />
       </div>
-      <button onClick={()=>{navigate(`/add-report/0/${id}`)}} style={{background:'rgba(100, 100,255,255)'}} className="bg-red-700 mt-4 p-2 text-white rounded">
+      <button onClick={()=>{navigate(`/add-report/0/${id}`)}} className="bg-blue-600 hover:bg-blue-700 mt-4 p-2 text-white rounded transition-colors">
         previous step
       </button>
-      <button type="submit" style={{background:'rgba(100, 100,255,255)'}} className="bg-red-700 mt-4 p-2 text-white rounded">
+      <button type="submit" className="bg-blue-600 hover:bg-blue-700 mt-4 p-2 text-white rounded transition-colors">
         Next step
       </button>
     </form>

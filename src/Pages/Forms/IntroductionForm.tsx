@@ -157,7 +157,7 @@ After completing the data collection, the analysis of the electricity bills bega
           />
         </div>
 
-        <button type="submit" className="mt-4 p-2 bg-blue-500 text-white rounded">
+        <button type="submit" className="mt-4 p-2 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors">
           Save Introduction
         </button>
       </form>

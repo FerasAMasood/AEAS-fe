@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { api } from '../api';
+import PageTitle from '../Components/PageTitle';
 
 interface Property {
     id: number;
@@ -50,6 +51,7 @@ const ReportsList: React.FC = () => {
 
     return (
         <div className="container">
+            <PageTitle title="Reports" />
             <h1 className="mb-4">Reports List</h1>
             <table className="table">
                 <thead>

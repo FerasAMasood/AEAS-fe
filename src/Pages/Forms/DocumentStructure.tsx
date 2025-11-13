@@ -1,26 +1,227 @@
 // src/pages/DocumentEditor.tsx
-import { useEffect, useMemo, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
+import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import {
-  addSubsection, fetchDocument, fetchDocumentByReportId, setOrder, updateDocument, updateSubsection, deleteSubsection,
-  DocumentBlock, DocumentSubsection, BlockType
+  fetchDocumentByReportId,
+  updateDocument,
+  listSections,
+  createSection,
+  updateSection,
+  deleteSection,
+  setSectionOrder,
+  addSubsection,
+  updateSubsection,
+  deleteSubsection,
+  setSubsectionOrder,
+  DocumentSection,
+  DocumentSubsection,
+  SubsectionType,
 } from "../../api";
 import RichEditor from "../../Components/RichEditor";
 import { useNotification } from "../../contexts/NotificationContext";
+import PageTitle from "../../Components/PageTitle";
+import { api } from "../../api";
+import htmlToPdfmake from 'html-to-pdfmake';
+import html2canvas from 'html2canvas';
+import pdfMake from 'pdfmake/build/pdfmake';
+import pdfFonts from 'pdfmake/build/vfs_fonts';
+import type { TDocumentDefinitions, Content, ContentTable } from 'pdfmake/interfaces';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
+import Plot from 'react-plotly.js';
+
+// Initialize pdfmake with fonts from vfs_fonts
+// Try to use actual font files, with fallback handling
+try {
+  const fontSource: any = pdfFonts;
+  const resolvedVfs =
+    fontSource?.pdfMake?.vfs ??
+    fontSource?.vfs ??
+    fontSource?.default?.pdfMake?.vfs ??
+    fontSource?.default?.vfs ??
+    {};
+
+  // Merge with existing VFS
+  (pdfMake as any).vfs = {
+    ...((pdfMake as any).vfs || {}),
+    ...resolvedVfs
+  };
+
+  // Only configure Roboto fonts if ALL required font files are available
+  const hasRobotoRegular = (pdfMake as any).vfs['Roboto-Regular.ttf'];
+  const hasRobotoMedium = (pdfMake as any).vfs['Roboto-Medium.ttf'];
+  const hasRobotoItalic = (pdfMake as any).vfs['Roboto-Italic.ttf'];
+  const hasRobotoMediumItalic = (pdfMake as any).vfs['Roboto-MediumItalic.ttf'];
+  
+  if (hasRobotoRegular && hasRobotoMedium && hasRobotoItalic && hasRobotoMediumItalic) {
+    (pdfMake as any).fonts = {
+      Roboto: {
+        normal: 'Roboto-Regular.ttf',
+        bold: 'Roboto-Medium.ttf',
+        italics: 'Roboto-Italic.ttf',
+        bolditalics: 'Roboto-MediumItalic.ttf'
+      }
+    };
+    console.log('Roboto fonts configured successfully');
+  } else {
+    // Don't configure any fonts if Roboto isn't available
+    // pdfmake will use its built-in default fonts without any configuration
+    console.log('Roboto fonts not available, pdfmake will use built-in defaults');
+    // Don't configure any fonts - let pdfmake use its absolute defaults
+    (pdfMake as any).fonts = {};
+    
+    // Add empty strings to VFS for Roboto fonts to prevent "not found" errors
+    // pdfmake will check VFS first, find empty strings, and fall back to defaults
+    if (!(pdfMake as any).vfs['Roboto-Regular.ttf']) {
+      (pdfMake as any).vfs['Roboto-Regular.ttf'] = '';
+    }
+    if (!(pdfMake as any).vfs['Roboto-Medium.ttf']) {
+      (pdfMake as any).vfs['Roboto-Medium.ttf'] = '';
+    }
+    if (!(pdfMake as any).vfs['Roboto-Italic.ttf']) {
+      (pdfMake as any).vfs['Roboto-Italic.ttf'] = '';
+    }
+    if (!(pdfMake as any).vfs['Roboto-MediumItalic.ttf']) {
+      (pdfMake as any).vfs['Roboto-MediumItalic.ttf'] = '';
+    }
+  }
+} catch (error) {
+  console.warn('Could not load pdfFonts, PDF generation may have font limitations:', error);
+  // Continue without fonts - pdfmake will use defaults
+  (pdfMake as any).vfs = (pdfMake as any).vfs || {};
+  // Don't configure any fonts - let pdfmake use its built-in defaults
+  (pdfMake as any).fonts = {};
+  
+  // Add empty strings to VFS for Roboto fonts to prevent "not found" errors
+  if (!(pdfMake as any).vfs['Roboto-Regular.ttf']) {
+    (pdfMake as any).vfs['Roboto-Regular.ttf'] = '';
+  }
+  if (!(pdfMake as any).vfs['Roboto-Medium.ttf']) {
+    (pdfMake as any).vfs['Roboto-Medium.ttf'] = '';
+  }
+  if (!(pdfMake as any).vfs['Roboto-Italic.ttf']) {
+    (pdfMake as any).vfs['Roboto-Italic.ttf'] = '';
+  }
+  if (!(pdfMake as any).vfs['Roboto-MediumItalic.ttf']) {
+    (pdfMake as any).vfs['Roboto-MediumItalic.ttf'] = '';
+  }
+}
+
+// Add comprehensive error handlers to catch pdfmake font errors
+if (typeof window !== 'undefined') {
+  // Handle synchronous errors
+  const originalWindowError = window.onerror;
+  window.onerror = function(message, source, lineno, colno, error) {
+    // Suppress font errors from pdfmake (Roboto, Helvetica, etc.)
+    if (typeof message === 'string' && 
+        message.includes('not found in virtual file system') && 
+        (message.includes('Roboto') || message.includes('Helvetica') || message.includes('.ttf') || message.includes('.afm'))) {
+      console.warn('PDF font warning (suppressed):', message);
+      return true; // Suppress the error
+    }
+    // Call original error handler for other errors
+    if (originalWindowError) {
+      return originalWindowError.call(this, message, source, lineno, colno, error);
+    }
+    return false;
+  };
+  
+  // Handle unhandled promise rejections
+  window.addEventListener('unhandledrejection', function(event) {
+    const reason = event.reason;
+    const message = reason?.message || reason?.toString() || '';
+    // Suppress font errors from pdfmake (Roboto, Helvetica, etc.)
+    if (typeof message === 'string' && 
+        message.includes('not found in virtual file system') && 
+        (message.includes('Roboto') || message.includes('Helvetica') || message.includes('.ttf') || message.includes('.afm'))) {
+      console.warn('PDF font warning (suppressed):', message);
+      event.preventDefault(); // Prevent the error from being logged
+      return;
+    }
+  });
+}
+
+// Note: pdfmake font errors are warnings and don't prevent PDF generation
+// The PDF will be generated using pdfmake's default fonts (Helvetica) if Roboto is not available
 
 export default function DocumentEditor() {
   const { showNotification } = useNotification();
   const { report_id } = useParams<{ report_id?: string }>();
   const reportId = report_id ? Number(report_id) : null;
+  
+  // Debug: Log reportId
+  console.log('reportId from URL:', reportId, 'report_id param:', report_id);
   const [doc, setDoc] = useState<any>(null);
+  const [sections, setSections] = useState<DocumentSection[]>([]);
+  const [report, setReport] = useState<any>(null);
+  const [summary, setSummary] = useState<any>(null);
+  const [introduction, setIntroduction] = useState<any>(null);
+  const [abbreviations, setAbbreviations] = useState<any[]>([]);
+  const [tariffs, setTariffs] = useState<any[]>([]);
+  const [bills, setBills] = useState<any[]>([]);
+  const [billsAnalysis, setBillsAnalysis] = useState<string | null>(null);
+  const [electricityBalance, setElectricityBalance] = useState<Array<{ load_type: string; total_consumption_kwh: number; percentage: number }>>([]);
+  const [electricityBalanceAnalysis, setElectricityBalanceAnalysis] = useState<string | null>(null);
+  const [deviceCategories, setDeviceCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // New section form
+  const [newSectionTitle, setNewSectionTitle] = useState("");
+
   // New subsection form
-  const [newTitle, setNewTitle] = useState("");
-  const [newContent, setNewContent] = useState("");
-  const [newImages, setNewImages] = useState<string[]>([]);
+  const [newSubsectionSectionId, setNewSubsectionSectionId] = useState<number | null>(null);
+  const [newSubsectionTitle, setNewSubsectionTitle] = useState("");
+  const [newSubsectionType, setNewSubsectionType] = useState<SubsectionType>("text");
+  const [newSubsectionContent, setNewSubsectionContent] = useState("");
+  const [newSubsectionImages, setNewSubsectionImages] = useState<Array<{ file: File; caption?: string }>>([]);
+  const [newSubsectionPdf, setNewSubsectionPdf] = useState<File | null>(null);
+  const [showSubsectionTypeModal, setShowSubsectionTypeModal] = useState(false);
+  const [pendingSectionId, setPendingSectionId] = useState<number | null>(null);
+  const [modalScreen, setModalScreen] = useState<'select' | 'form'>('select');
+  const [selectedTypeForForm, setSelectedTypeForForm] = useState<string | null>(null);
+  const viewerRef = useRef<HTMLDivElement>(null);
+  const billsChartRef = useRef<HTMLDivElement | null>(null);
+  const electricityBalanceChartRef = useRef<HTMLDivElement | null>(null);
+  const electricityBalanceSankeyRef = useRef<HTMLDivElement | null>(null);
+
+  const loadDeviceCategories = useCallback(async (propertyId: number) => {
+    try {
+      const response = await api.get(`/property-devices?property_id=${propertyId}`);
+      if (response.data && Array.isArray(response.data)) {
+        const categoryMap = new Map<number, string>();
+        response.data.forEach((device: any) => {
+          const categoryId = device.category_id;
+          const categoryName =
+            device.category?.lookup_value ||
+            device.category?.name ||
+            device.category_name;
+          if (categoryId && categoryName) {
+            categoryMap.set(categoryId, categoryName);
+          }
+        });
+        const categoriesArray = Array.from(categoryMap.entries()).map(([id, name]) => ({
+          id,
+          name,
+          slug: `device_category_${id}`
+        }));
+        setDeviceCategories(categoriesArray);
+      } else {
+        setDeviceCategories([]);
+      }
+    } catch (error) {
+      console.error('Could not load device categories:', error);
+      setDeviceCategories([]);
+    }
+  }, []);
+
+  // Auto-scroll viewer to bottom when sections change
+  useEffect(() => {
+    if (viewerRef.current) {
+      viewerRef.current.scrollTop = viewerRef.current.scrollHeight;
+    }
+  }, [sections]);
 
   const load = useCallback(async () => {
     if (!reportId) {
@@ -33,89 +234,226 @@ export default function DocumentEditor() {
     try {
       const data = await fetchDocumentByReportId(reportId);
       setDoc(data);
+      
+      // Load sections with subsections
+      const sectionsData = await listSections(data.id);
+      setSections(sectionsData);
+      
+      // Load report data to get property_id, abbreviations, and tariffs
+      let abbreviationsLoaded = false;
+      let tariffsLoaded = false;
+      let reportData = null;
+      try {
+        const reportResponse = await api.get(`/reports/${reportId}`);
+        reportData = reportResponse.data;
+        setReport(reportData);
+        
+        // Debug: Log cover_image value
+        if (reportData.cover_image) {
+          console.log('Cover image value:', reportData.cover_image);
+        }
+        
+        // Check if report has abbreviations relationship loaded
+        if (reportData && reportData.abbreviations && Array.isArray(reportData.abbreviations) && reportData.abbreviations.length > 0) {
+          setAbbreviations(reportData.abbreviations);
+          console.log('Abbreviations from report:', reportData.abbreviations);
+          abbreviationsLoaded = true;
+        }
+        
+        // Check if report has tariffs relationship loaded
+        if (reportData && reportData.tariffs && Array.isArray(reportData.tariffs) && reportData.tariffs.length > 0) {
+          setTariffs(reportData.tariffs);
+          console.log('Tariffs from report:', reportData.tariffs);
+          tariffsLoaded = true;
+        }
+      } catch (e) {
+        // Report might not exist, that's okay
+        console.warn('Could not load report data:', e);
+      }
+
+      // Load summary data for this report
+      try {
+        const summaryResponse = await api.get(`/report-summaries?report_id=${reportId}`);
+        if (summaryResponse.data && summaryResponse.data.length > 0) {
+          // Get the latest summary (assuming they're ordered by created_at desc)
+          const latestSummary = summaryResponse.data[0];
+          setSummary(latestSummary);
+        }
+      } catch (e) {
+        // Summary might not exist, that's okay
+        console.warn('Could not load summary data:', e);
+      }
+
+      // Load introduction data for this report
+      try {
+        const introductionResponse = await api.get(`/report-introductions/${reportId}`);
+        if (introductionResponse.data) {
+          setIntroduction(introductionResponse.data);
+        }
+      } catch (e) {
+        // Introduction might not exist, that's okay
+        console.warn('Could not load introduction data:', e);
+      }
+
+      // Load abbreviations separately if not included in report response
+      if (!abbreviationsLoaded) {
+        try {
+          // First get the abbreviation IDs for this report
+          const abbreviationsIdsResponse = await api.get(`/report-abbreviations/${reportId}`);
+          console.log('Abbreviations IDs response:', abbreviationsIdsResponse.data);
+          
+          if (abbreviationsIdsResponse.data && Array.isArray(abbreviationsIdsResponse.data) && abbreviationsIdsResponse.data.length > 0) {
+            // Fetch full abbreviation data for each ID
+            const abbreviationPromises = abbreviationsIdsResponse.data.map((id: number) => 
+              api.get(`/abbreviations/${id}`).catch(() => null)
+            );
+            const abbreviationResponses = await Promise.all(abbreviationPromises);
+            const abbreviationsData = abbreviationResponses
+              .filter((response: any) => response && response.data)
+              .map((response: any) => response.data);
+            setAbbreviations(abbreviationsData);
+            console.log('Abbreviations set from IDs:', abbreviationsData);
+          } else {
+            setAbbreviations([]);
+          }
+        } catch (e) {
+          // Abbreviations might not exist, that's okay
+          console.warn('Could not load abbreviations data:', e);
+          setAbbreviations([]);
+        }
+      }
+
+      // Load tariffs separately if not included in report response
+      if (!tariffsLoaded) {
+        try {
+          const tariffsResponse = await api.get(`/tariffs?report_id=${reportId}`);
+          console.log('Tariffs response:', tariffsResponse.data);
+          
+          if (tariffsResponse.data) {
+            const tariffsData = Array.isArray(tariffsResponse.data) 
+              ? tariffsResponse.data 
+              : (tariffsResponse.data.data || []);
+            setTariffs(tariffsData);
+            console.log('Tariffs set:', tariffsData);
+          } else {
+            setTariffs([]);
+          }
+        } catch (e) {
+          // Tariffs might not exist, that's okay
+          console.warn('Could not load tariffs data:', e);
+          setTariffs([]);
+        }
+      }
+
+      // Load bills data using property_id from report
+      if (reportData && reportData.property_id) {
+        try {
+          await loadDeviceCategories(reportData.property_id);
+          const billsResponse = await api.get(`/ebills?property_id=${reportData.property_id}`);
+          console.log('Bills response:', billsResponse.data);
+          console.log('Property ID used:', reportData.property_id);
+          
+          if (billsResponse.data) {
+            const billsData = Array.isArray(billsResponse.data) 
+              ? billsResponse.data 
+              : (billsResponse.data.data || []);
+            console.log('Bills data extracted:', billsData);
+            // Sort by date ascending (oldest first)
+            const sortedBills = [...billsData].sort((a: any, b: any) => {
+              // Compare dates as strings (YYYY-MM format)
+              if (a.date && b.date) {
+                if (a.date < b.date) return -1; // Older date comes first
+                if (a.date > b.date) return 1;
+              }
+              return 0;
+            });
+            // Format dates to show full month name and year
+            const formattedBills = sortedBills.map((bill: any) => {
+              const numericValue = typeof bill.value === 'number' ? bill.value : parseFloat(bill.value ?? '0');
+              const energyValue = typeof bill.energy_consumption_kwh === 'number' ? bill.energy_consumption_kwh : parseFloat(bill.energy_consumption_kwh ?? '0');
+
+              if (bill.date) {
+                const [year, month] = bill.date.split('-');
+                const dateObj = new Date(parseInt(year), parseInt(month) - 1);
+                const monthName = dateObj.toLocaleString('en-US', { month: 'long' });
+                return {
+                  ...bill,
+                  value: Number.isFinite(numericValue) ? numericValue : 0,
+                  energy_consumption_kwh: Number.isFinite(energyValue) ? energyValue : 0,
+                  formattedDate: `${monthName} ${year}`
+                };
+              }
+
+              return {
+                ...bill,
+                value: Number.isFinite(numericValue) ? numericValue : 0,
+                energy_consumption_kwh: Number.isFinite(energyValue) ? energyValue : 0,
+              };
+            });
+            console.log('Bills sorted:', formattedBills);
+            setBills(formattedBills);
+            console.log('Bills set:', sortedBills);
+          } else {
+            console.log('No bills data in response');
+            setBills([]);
+          }
+
+          // Load bills analysis
+          try {
+            const analysisResponse = await api.get(`/bills-analysis/${reportData.property_id}`);
+            if (analysisResponse.data && analysisResponse.data.analysis) {
+              setBillsAnalysis(analysisResponse.data.analysis);
+              console.log('Bills analysis loaded:', analysisResponse.data.analysis);
+            } else {
+              setBillsAnalysis(null);
+            }
+          } catch (e) {
+            // Analysis might not exist, that's okay
+            console.warn('Could not load bills analysis:', e);
+            setBillsAnalysis(null);
+          }
+
+          // Load electricity balance
+          try {
+            const balanceResponse = await api.get(`/electricity-balance/${reportData.property_id}`);
+            if (balanceResponse.data && balanceResponse.data.balance) {
+              setElectricityBalance(balanceResponse.data.balance);
+              console.log('Electricity balance loaded:', balanceResponse.data.balance);
+            }
+            if (balanceResponse.data && balanceResponse.data.analysis) {
+              setElectricityBalanceAnalysis(balanceResponse.data.analysis);
+              console.log('Electricity balance analysis loaded:', balanceResponse.data.analysis);
+            }
+          } catch (e) {
+            // Electricity balance might not exist, that's okay
+            console.warn('Could not load electricity balance:', e);
+            setElectricityBalance([]);
+            setElectricityBalanceAnalysis(null);
+          }
+        } catch (e) {
+          // Bills might not exist, that's okay
+          console.warn('Could not load bills data:', e);
+          setBills([]);
+          setBillsAnalysis(null);
+          setElectricityBalance([]);
+          setElectricityBalanceAnalysis(null);
+        }
+      } else {
+        console.log('No property_id in report data:', reportData);
+        setBills([]);
+        setBillsAnalysis(null);
+        setElectricityBalance([]);
+        setElectricityBalanceAnalysis(null);
+        setDeviceCategories([]);
+      }
     } catch (e: any) {
       setError(e?.message ?? "Failed to load");
     } finally {
       setLoading(false);
     }
-  }, [reportId]);
+  }, [reportId, loadDeviceCategories]);
 
   useEffect(() => { if (reportId) load(); }, [reportId, load]);
-
-  const blocks = useMemo<DocumentBlock[]>(() => doc?.blocks ?? [], [doc]);
-
-  function move(idx: number, dir: -1 | 1) {
-    if (!doc) return;
-    const nextIdx = idx + dir;
-    if (nextIdx < 0 || nextIdx >= blocks.length) return;
-    const clone = [...blocks];
-    [clone[idx], clone[nextIdx]] = [clone[nextIdx], clone[idx]];
-    // Reassign positions locally
-    const normalized = clone.map((b, i) => ({ ...b, position: i }));
-    setDoc({ ...doc, blocks: normalized });
-  }
-
-  async function persistOrder() {
-    if (!doc) return;
-    setSaving(true);
-    try {
-      const payload = doc.blocks.map((b: DocumentBlock) => ({
-        type: b.block_type as BlockType,
-        subsection_id: b.block_type === "subsection" ? b.subsection_id : undefined,
-      }));
-      const updated = await setOrder(doc.id, payload);
-      setDoc(updated);
-    } catch (e: any) {
-      showNotification(e?.message ?? "Failed to save order", 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function addNewSubsection() {
-    if (!newContent.trim() || !doc) return;
-    setSaving(true);
-    try {
-      await addSubsection(doc.id, {
-        title: newTitle || null,
-        content_html: newContent,
-        images: newImages,
-        is_published: true,
-      });
-      setNewTitle("");
-      setNewContent("");
-      setNewImages([]);
-      await load();
-    } catch (e: any) {
-      showNotification(e?.message ?? "Failed to add subsection", 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function onEditSubsection(sub: DocumentSubsection) {
-    if (!doc) return;
-    const title = prompt("New title (leave empty for none)", sub.title ?? "") ?? sub.title ?? "";
-    setSaving(true);
-    try {
-      await updateSubsection(doc.id, sub.id, { title });
-      await load();
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function onDeleteSubsection(sub: DocumentSubsection) {
-    if (!doc) return;
-   // if (!confirm("Delete this subsection? It will also be removed from blocks order.")) return;
-    setSaving(true);
-    try {
-      await deleteSubsection(doc.id, sub.id);
-      await load();
-    } finally {
-      setSaving(false);
-    }
-  }
 
   async function onDocMetaSave() {
     if (!doc) return;
@@ -125,98 +463,3408 @@ export default function DocumentEditor() {
     try {
       await updateDocument(doc.id, { title, status });
       await load();
+      showNotification("Document updated successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to update document", 'error');
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading) return <p>Loading…</p>;
-  if (error) return <p className="text-red-600">{error}</p>;
-  if (!doc) return <p>Not found.</p>;
+  // Section management
+  async function addNewSection() {
+    if (!newSectionTitle.trim() || !doc) return;
+    setSaving(true);
+    try {
+      await createSection(doc.id, { title: newSectionTitle, section_type: 'dynamic' });
+      setNewSectionTitle("");
+      await load();
+      showNotification("Section added successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to add section", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
 
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-4">
-        <div>
-          <h1 className="text-2xl font-bold">{doc.title}</h1>
-          <div className="text-sm text-gray-600">Document #{doc.id} • Report #{doc.report_id} • {doc.status}</div>
-        </div>
-        <div className="space-x-2">
-          <button onClick={onDocMetaSave} className="px-3 py-1 bg-slate-200 rounded">Edit meta</button>
-          <Link to={`/documents/${doc.id}/preview`} className="px-3 py-1 bg-slate-200 rounded">Preview</Link>
+  async function editSection(section: DocumentSection) {
+    if (!doc) return;
+    const title = prompt("Section title", section.title) ?? section.title;
+    if (title === section.title) return;
+    setSaving(true);
+    try {
+      await updateSection(doc.id, section.id, { title });
+      await load();
+      showNotification("Section updated successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to update section", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeSection(section: DocumentSection) {
+    if (!doc) return;
+    if (!window.confirm(`Delete section "${section.title}"? All subsections will also be deleted.`)) return;
+    setSaving(true);
+    try {
+      await deleteSection(doc.id, section.id);
+      // Update local state instead of reloading
+      setSections(prevSections => prevSections.filter(s => s.id !== section.id));
+      showNotification("Section deleted successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to delete section", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function moveSection(sectionId: number, direction: -1 | 1) {
+    if (!doc) return;
+    const currentIndex = sections.findIndex(s => s.id === sectionId);
+    if (currentIndex === -1) return;
+    const newIndex = currentIndex + direction;
+    if (newIndex < 0 || newIndex >= sections.length) return;
+
+    const newSections = [...sections];
+    [newSections[currentIndex], newSections[newIndex]] = [newSections[newIndex], newSections[currentIndex]];
+    setSections(newSections);
+
+    setSaving(true);
+    try {
+      await setSectionOrder(doc.id, newSections.map(s => s.id));
+      await load();
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to reorder sections", 'error');
+      await load(); // Reload on error
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const loadImageAsDataUrl = async (imageUrl?: string | null): Promise<string | null> => {
+    if (!imageUrl) {
+      return null;
+    }
+    
+    // If already a data URL, return it
+    if (imageUrl.startsWith('data:')) {
+      return imageUrl;
+    }
+    
+    let resolvedUrl = imageUrl;
+    
+    // If not a full URL, construct it
+    if (!/^https?:\/\//i.test(resolvedUrl) && !resolvedUrl.startsWith('data:')) {
+      const baseUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
+      // Remove any leading/trailing slashes from baseUrl
+      const cleanBaseUrl = baseUrl.replace(/\/+$/, '');
+      
+      // If it already starts with /storage/, use it as-is (backend returns this format)
+      if (resolvedUrl.startsWith('/storage/')) {
+        resolvedUrl = `${cleanBaseUrl}${resolvedUrl}`;
+      } else if (resolvedUrl.startsWith('storage/')) {
+        // If it starts with storage/ (no leading slash), add leading slash
+        resolvedUrl = `${cleanBaseUrl}/${resolvedUrl}`;
+      } else {
+        // If it doesn't start with storage/, add it
+        const cleanPath = resolvedUrl.replace(/^\/+/, ''); // Remove leading slashes
+        resolvedUrl = `${cleanBaseUrl}/storage/${cleanPath}`;
+      }
+    }
+    
+    console.log('Resolving image URL:', imageUrl, '->', resolvedUrl);
+    
+    try {
+      console.log('Fetching image from:', resolvedUrl);
+      // Get auth token for authenticated requests
+      const token = localStorage.getItem('auth_token');
+      const headers: HeadersInit = {};
+      if (token) {
+        headers['Authorization'] = `Bearer ${token}`;
+      }
+      
+      const response = await fetch(resolvedUrl, { 
+        mode: 'cors',
+        credentials: 'include', // Include cookies for authenticated requests
+        headers: headers
+      });
+      
+      if (!response.ok) {
+        console.error('Failed to fetch image:', resolvedUrl, 'Status:', response.status, response.statusText);
+        const errorText = await response.text().catch(() => '');
+        console.error('Response body:', errorText);
+        throw new Error(`Failed to fetch image: ${response.status} ${response.statusText}`);
+      }
+      
+      const blob = await response.blob();
+      console.log('Image blob received:', blob.type, blob.size, 'bytes');
+      
+      if (!blob.type.startsWith('image/')) {
+        console.warn('Fetched file is not an image:', blob.type);
+      }
+      
+      return await new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const result = reader.result as string;
+          if (result && result.startsWith('data:image/')) {
+            console.log('Image converted to data URL successfully, length:', result.length, 'Format:', result.substring(0, 30) + '...');
+            resolve(result);
+          } else {
+            console.error('Invalid data URL format:', result ? result.substring(0, 50) : 'null');
+            reject(new Error('Invalid data URL format'));
+          }
+        };
+        reader.onerror = (e) => {
+          console.error('FileReader error for image:', resolvedUrl, e);
+          reject(new Error('Failed to read image data'));
+        };
+        reader.readAsDataURL(blob);
+      });
+    } catch (error) {
+      console.error('Could not load image for PDF:', resolvedUrl, error);
+      if (error instanceof Error) {
+        console.error('Error details:', error.message, error.stack);
+      }
+      return null;
+    }
+  };
+
+  const formatCurrency = (value: unknown): string => {
+    const numericValue = typeof value === 'number' ? value : parseFloat(value as string);
+    if (Number.isNaN(numericValue)) {
+      return '';
+    }
+    return `₪ ${numericValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
+
+  const formatEnergy = (value: unknown): string => {
+    const numericValue = typeof value === 'number' ? value : parseFloat(value as string);
+    if (Number.isNaN(numericValue)) {
+      return '';
+    }
+    return numericValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
+
+  const pushHtmlContent = (contentArray: Content[], html?: string | null) => {
+    if (!html) return;
+    const parsed = htmlToPdfmake(html, {
+      defaultStyles: {
+        p: { margin: [0, 6, 0, 6] },
+        strong: { fontSize: 12 }, // Increased fontSize instead of bold
+        b: { fontSize: 12 }, // Increased fontSize instead of bold
+        em: { fontSize: 11 }, // Removed italics to avoid font loading
+        i: { fontSize: 11 } // Removed italics to avoid font loading
+      }
+    });
+    if (parsed && Array.isArray(parsed) && parsed.length > 0) {
+      contentArray.push({ stack: parsed, margin: [0, 0, 0, 10] });
+    }
+  };
+
+  const buildAbbreviationsTable = (): ContentTable => ({
+    table: {
+      headerRows: 1,
+      widths: ['auto', '*'],
+      body: [
+        [
+          { text: 'Abbreviation', style: 'tableHeader' },
+          { text: 'Meaning', style: 'tableHeader' }
+        ],
+        ...abbreviations.map((abbr) => [
+          { text: abbr.abbreviation || abbr.abbr || abbr.abbreviation_text || '', style: 'tableCell' },
+          { text: abbr.meaning || abbr.definition || abbr.meaning_text || '', style: 'tableCell' }
+        ])
+      ]
+    },
+    layout: 'lightHorizontalLines',
+    margin: [0, 0, 0, 12]
+  });
+
+  const buildTariffsTable = (): ContentTable => ({
+    table: {
+      headerRows: 1,
+      widths: ['*', 'auto', 'auto'],
+      body: [
+        [
+          { text: 'Source', style: 'tableHeader' },
+          { text: 'Unit', style: 'tableHeader' },
+          { text: 'Unit Cost', style: 'tableHeader' }
+        ],
+        ...tariffs.map((tariff) => [
+          { text: tariff.source?.name || tariff.source_name || 'N/A', style: 'tableCell' },
+          { text: tariff.source?.unit || tariff.unit || '', style: 'tableCell' },
+          { text: formatCurrency(tariff.unit_cost), style: 'tableCell' }
+        ])
+      ]
+    },
+    layout: 'lightHorizontalLines',
+    margin: [0, 0, 0, 12]
+  });
+
+  const buildBillsTable = (): ContentTable => {
+    // Calculate totals
+    const totalEnergy = bills.reduce((sum, bill) => {
+      const energy = typeof bill.energy_consumption_kwh === 'number' 
+        ? bill.energy_consumption_kwh 
+        : parseFloat(bill.energy_consumption_kwh ?? '0');
+      return sum + (Number.isFinite(energy) ? energy : 0);
+    }, 0);
+    
+    const totalCost = bills.reduce((sum, bill) => {
+      const cost = typeof bill.value === 'number' ? bill.value : parseFloat(bill.value ?? '0');
+      return sum + (Number.isFinite(cost) ? cost : 0);
+    }, 0);
+
+    return {
+      table: {
+        headerRows: 1,
+        widths: ['*', 'auto', 'auto'],
+        body: [
+          [
+            { text: 'Month', style: 'tableHeader' },
+            { text: 'Energy Consumption (kWh)', style: 'tableHeader' },
+            { text: 'Energy cost (NIS)', style: 'tableHeader' }
+          ],
+          ...bills.map((bill) => [
+            { text: bill.formattedDate || bill.date || 'N/A', style: 'tableCell' },
+            { text: formatEnergy(bill.energy_consumption_kwh), style: 'tableCell' },
+            { text: formatCurrency(bill.value), style: 'tableCell' }
+          ]),
+          [
+            { text: 'Total', style: 'tableCell', fontSize: 11 }, // Increased fontSize instead of bold
+            { text: formatEnergy(totalEnergy), style: 'tableCell', fontSize: 11 }, // Increased fontSize instead of bold
+            { text: formatCurrency(totalCost), style: 'tableCell', fontSize: 11 } // Increased fontSize instead of bold
+          ]
+        ]
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 12]
+    };
+  };
+
+  const buildElectricityBalanceTable = (): ContentTable => {
+    const balanceRows = electricityBalance.filter(row => row.load_type !== 'Total');
+    const totalRow = electricityBalance.find(row => row.load_type === 'Total');
+
+    return {
+      table: {
+        headerRows: 1,
+        widths: ['*', 'auto', 'auto'],
+        body: [
+          [
+            { text: 'Load Type', style: 'tableHeader' },
+            { text: 'Total Consumption (kWh)', style: 'tableHeader' },
+            { text: 'Percentage (%)', style: 'tableHeader' }
+          ],
+          ...balanceRows.map((row) => [
+            { text: row.load_type, style: 'tableCell' },
+            { text: row.total_consumption_kwh.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), style: 'tableCell' },
+            { text: `${row.percentage}%`, style: 'tableCell' }
+          ]),
+          ...(totalRow ? [[
+            { text: totalRow.load_type, style: 'tableCell', fontSize: 11 },
+            { text: totalRow.total_consumption_kwh.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), style: 'tableCell', fontSize: 11 },
+            { text: `${totalRow.percentage}%`, style: 'tableCell', fontSize: 11 }
+          ]] : [])
+        ]
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 12]
+    };
+  };
+
+  // Helper function to generate humanized period text from bills
+  const getBillsPeriodText = (billsData: any[]): string => {
+    if (!billsData || billsData.length === 0) {
+      return 'period';
+    }
+    
+    // Get all dates and sort them
+    const dates = billsData
+      .map(bill => bill.date)
+      .filter(date => date)
+      .sort();
+    
+    if (dates.length === 0) {
+      return 'period';
+    }
+    
+    const firstDate = dates[0];
+    const lastDate = dates[dates.length - 1];
+    
+    try {
+      // Parse dates (format: YYYY-MM or YYYY-MM-DD)
+      const parseDate = (dateStr: string): { year: number; month: number } => {
+        const parts = dateStr.split('-');
+        const year = parseInt(parts[0], 10);
+        const month = parseInt(parts[1], 10);
+        return { year, month };
+      };
+      
+      const first = parseDate(firstDate);
+      const last = parseDate(lastDate);
+      
+      // Calculate total months
+      const totalMonths = (last.year - first.year) * 12 + (last.month - first.month) + 1;
+      
+      // Generate humanized text
+      if (totalMonths === 1) {
+        return '1 month';
+      } else if (totalMonths < 12) {
+        return `${totalMonths} months`;
+      } else if (totalMonths === 12) {
+        return '12 months';
+      } else {
+        const years = Math.floor(totalMonths / 12);
+        const remainingMonths = totalMonths % 12;
+        if (remainingMonths === 0) {
+          return years === 1 ? '1 year' : `${years} years`;
+        } else {
+          const yearText = years === 1 ? '1 year' : `${years} years`;
+          const monthText = remainingMonths === 1 ? '1 month' : `${remainingMonths} months`;
+          return `${yearText} and ${monthText}`;
+        }
+      }
+    } catch (error) {
+      console.error('Error calculating period from bills:', error);
+      return 'period';
+    }
+  };
+
+  const billsChartData = useMemo(() => {
+    return bills.map((bill) => {
+      const monthLabel = bill.formattedDate || bill.date || 'N/A';
+      const cost = typeof bill.value === 'number' ? bill.value : parseFloat(bill.value ?? '0');
+      const consumption = typeof bill.energy_consumption_kwh === 'number'
+        ? bill.energy_consumption_kwh
+        : parseFloat(bill.energy_consumption_kwh ?? '0');
+
+      return {
+        month: monthLabel,
+        cost: Number.isFinite(cost) ? cost : 0,
+        energyConsumption: Number.isFinite(consumption) ? consumption : 0,
+      };
+    });
+  }, [bills]);
+
+  const handlePrintPDF = async () => {
+    try {
+      showNotification('Generating PDF...', 'info');
+
+      // Fetch latest report data to ensure we have the full cover_image URL
+      let currentReport = report;
+      if (reportId) {
+        try {
+          const reportResponse = await api.get(`/reports/${reportId}`);
+          currentReport = reportResponse.data;
+          console.log('Fetched latest report data for PDF:', {
+            hasReport: !!currentReport,
+            cover_image: currentReport?.cover_image,
+            cover_image_type: typeof currentReport?.cover_image
+          });
+        } catch (error) {
+          console.warn('Failed to fetch latest report data, using cached report:', error);
+        }
+      }
+
+      const content: Content[] = [];
+      const imageDataCache = new Map<string, string>();
+      let billsChartDataUrl: string | null = null;
+      let electricityBalanceChartDataUrl: string | null = null;
+      // Track figures (charts and images) for Table of Figures
+      let figureCounter = 0;
+      const figures: Array<{figureNumber: number, caption: string, sectionNumber: number, subsectionNumber: number, page: number, type: 'chart' | 'image'}> = [];
+      // Track tables for Table of Tables
+      let tableCounter = 0;
+      const tables: Array<{tableNumber: number, description: string, sectionNumber: number, subsectionNumber: number, page: number}> = [];
+      let headerImageData: string | null = null;
+
+      const resolveImageData = async (imagePath?: string | null): Promise<string | null> => {
+        if (!imagePath) return null;
+        if (imageDataCache.has(imagePath)) {
+          return imageDataCache.get(imagePath) ?? null;
+        }
+        const dataUrl = await loadImageAsDataUrl(imagePath);
+        if (dataUrl) {
+          imageDataCache.set(imagePath, dataUrl);
+        }
+        return dataUrl ?? null;
+      };
+
+      if (billsChartRef.current && bills.length > 0) {
+        try {
+          const canvas = await html2canvas(billsChartRef.current, {
+            backgroundColor: '#ffffff',
+            scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+            useCORS: true,
+            logging: false
+          });
+          billsChartDataUrl = canvas.toDataURL('image/png');
+        } catch (chartError) {
+          console.warn('Failed to capture bills chart for PDF:', chartError);
+        }
+      }
+
+      if (electricityBalanceChartRef.current && electricityBalance.length > 0) {
+        try {
+          const canvas = await html2canvas(electricityBalanceChartRef.current, {
+            backgroundColor: '#ffffff',
+            scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+            useCORS: true,
+            logging: false
+          });
+          electricityBalanceChartDataUrl = canvas.toDataURL('image/png');
+        } catch (chartError) {
+          console.warn('Failed to capture electricity balance chart for PDF:', chartError);
+        }
+      }
+
+      let electricityBalanceSankeyDataUrl: string | null = null;
+      if (electricityBalanceSankeyRef.current && electricityBalance.length > 0) {
+        try {
+          const canvas = await html2canvas(electricityBalanceSankeyRef.current, {
+            backgroundColor: '#ffffff',
+            scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+            useCORS: true,
+            logging: false
+          });
+          electricityBalanceSankeyDataUrl = canvas.toDataURL('image/png');
+        } catch (chartError) {
+          console.warn('Failed to capture electricity balance Sankey chart for PDF:', chartError);
+        }
+      }
+
+      // Cover page
+      if (currentReport) {
+        const coverStack: Content[] = [];
+        // Load cover image as base64
+        console.log('Report data for cover page:', {
+          hasReport: !!currentReport,
+          cover_image: currentReport.cover_image,
+          cover_image_type: typeof currentReport.cover_image
+        });
+        
+        if (currentReport.cover_image) {
+          console.log('Loading cover image for PDF:', currentReport.cover_image);
+          try {
+            // Try to get image from DOM first if it's already loaded
+            let coverImageData: string | null = null;
+            const viewerImg = viewerRef.current?.querySelector('img[alt="Report Logo"]') as HTMLImageElement;
+            if (viewerImg && viewerImg.complete && viewerImg.naturalWidth > 0) {
+              try {
+                // Try to get base64 from the loaded image
+                const canvas = document.createElement('canvas');
+                canvas.width = viewerImg.naturalWidth;
+                canvas.height = viewerImg.naturalHeight;
+                const ctx = canvas.getContext('2d');
+                if (ctx) {
+                  ctx.drawImage(viewerImg, 0, 0);
+                  coverImageData = canvas.toDataURL('image/png');
+                  console.log('Cover image extracted from DOM, size:', coverImageData.length);
+                }
+              } catch (domError) {
+                console.warn('Failed to extract image from DOM, will fetch from URL:', domError);
+              }
+            }
+            
+            // If not found in DOM, fetch from URL
+            if (!coverImageData) {
+              coverImageData = await loadImageAsDataUrl(currentReport.cover_image);
+            }
+            
+            console.log('Cover image data result:', {
+              hasData: !!coverImageData,
+              dataType: typeof coverImageData,
+              dataLength: coverImageData?.length,
+              dataPreview: coverImageData ? coverImageData.substring(0, 50) + '...' : 'null'
+            });
+            
+            if (coverImageData) {
+              headerImageData = coverImageData;
+              console.log('Cover image loaded successfully, adding to PDF');
+              coverStack.push({
+                image: coverImageData,
+                fit: [200, 120],
+                alignment: 'center',
+                margin: [0, 0, 0, 30]
+              });
+              console.log('Cover image added to stack, stack length:', coverStack.length);
+            } else {
+              console.warn('Cover image data is null after loading');
+            }
+          } catch (error) {
+            console.error('Failed to load cover image for PDF:', error);
+            if (error instanceof Error) {
+              console.error('Error details:', error.message, error.stack);
+            }
+            // Continue without image if loading fails
+          }
+        } else {
+          console.log('No cover image found in report');
+        }
+        coverStack.push({
+          text: currentReport.report_title || doc?.title || 'Energy Audit Report',
+          style: 'coverTitle',
+          alignment: 'center',
+          margin: [0, 0, 0, 20]
+        });
+        if (currentReport.property?.property_name) {
+          coverStack.push({
+            text: `Property: ${currentReport.property.property_name}`,
+            style: 'coverSubtitle',
+            alignment: 'center',
+            margin: [0, 0, 0, 10]
+          });
+        }
+        if (currentReport.auditor_name) {
+          coverStack.push({
+            text: `Auditor: ${currentReport.auditor_name}`,
+            style: 'coverSubtitle',
+            alignment: 'center',
+            margin: [0, 0, 0, 10]
+          });
+        }
+        coverStack.push({
+          text: `Date: ${currentReport.created_at ? new Date(currentReport.created_at).toLocaleDateString() : new Date().toLocaleDateString()}`,
+          style: 'coverSubtitle',
+          alignment: 'center',
+          margin: [0, 0, 0, 10]
+        });
+
+        content.push({ stack: coverStack, margin: [0, 60, 0, 0], pageBreak: 'after' });
+      }
+
+      // Table of Contents - calculate page numbers for each section and subsection
+      // Check if there will be figures (charts or images) - needed for TOC page calculations
+      const willHaveFigures = (billsChartDataUrl && bills.length > 0) ||
+        (electricityBalanceChartDataUrl && electricityBalance.length > 0) ||
+        (electricityBalanceSankeyDataUrl && electricityBalance.length > 0) || 
+        sections?.some(section => 
+          section.subsections?.some(subsection => 
+            subsection.subsection_type === 'images' && subsection.images && 
+            (Array.isArray(subsection.images) ? subsection.images.length > 0 : true)
+          )
+        ) || false;
+      // Pre-scan to check if there will be tables
+      const willHaveTables = sections?.some(section => 
+        section.subsections?.some(subsection => 
+          (subsection.slug === 'abbreviations' && abbreviations.length > 0) ||
+          (subsection.slug === 'tariffs' && tariffs.length > 0) ||
+          (subsection.slug === 'bills' && bills.length > 0)
+        )
+      ) || false;
+      
+      let tocEndIndex = -1; // Track TOC end position for inserting Table of Figures later
+      if (report && sections && sections.length > 0) {
+        const tocBody: any[] = [];
+        
+        // Calculate page numbers: track total pages used before each section
+        // Table of Figures (if exists) is on page 1 (relative, after cover and TOC)
+        // Table of Tables (if exists) is on page 2 (relative, after cover, TOC, and Table of Figures)
+        // First section starts after Table of Figures and Table of Tables (if they exist)
+        // Each section starts on a new page
+        // Each subsection after the first gets its own page (pageBreak: 'before')
+        const tableOfFiguresOffset = willHaveFigures ? 1 : 0; // Add 1 page if Table of Figures exists
+        const tableOfTablesOffset = willHaveTables ? 1 : 0; // Add 1 page if Table of Tables exists
+        const totalOffset = tableOfFiguresOffset + tableOfTablesOffset;
+        let totalPagesBefore = 0;
+        
+        sections.forEach((section, sectionIndex) => {
+          const sectionNumber = sectionIndex + 1;
+          // First section starts after Table of Figures and Table of Tables (if they exist)
+          // Subsequent sections start on new pages
+          // Each section uses pages equal to its number of subsections
+          const sectionStartPage = sectionIndex === 0 ? (1 + totalOffset) : (totalPagesBefore + 1 + totalOffset);
+          
+          // Add section row
+          tocBody.push([
+            { 
+              text: `${sectionNumber}. ${section.title}`, 
+              style: 'tocSection',
+              margin: [0, 4, 0, 4]
+            },
+            {
+              text: `${sectionStartPage}`,
+              style: 'tocPage',
+              alignment: 'right',
+              margin: [0, 4, 0, 4]
+            }
+          ]);
+          
+          // Add subsections
+          if (section.subsections && section.subsections.length > 0) {
+            section.subsections.forEach((subsection, subsectionIndex) => {
+              const subsectionNumber = `${sectionNumber}.${subsectionIndex + 1}`;
+              const subsectionTitle = subsection.title || `Subsection ${subsectionNumber}`;
+              
+              // First subsection of first section is on same page as section header
+              // All other subsections each get their own page (pageBreak: 'before')
+              let subsectionStartPage: number;
+              if (sectionIndex === 0 && subsectionIndex === 0) {
+                // First subsection of first section shares page with section header
+                subsectionStartPage = sectionStartPage;
+              } else {
+                // All other subsections: calculate based on total subsections before
+                // First subsection of a section shares page with section header
+                // Subsequent subsections each get their own page
+                if (subsectionIndex === 0) {
+                  // First subsection of section shares page with section header
+                  subsectionStartPage = sectionStartPage;
+                } else {
+                  // Subsequent subsections: section page + subsection index
+                  subsectionStartPage = sectionStartPage + subsectionIndex;
+                }
+              }
+              
+              tocBody.push([
+                { 
+                  text: `${subsectionNumber}. ${subsectionTitle}`, 
+                  style: 'tocSubsection',
+                  margin: [20, 2, 0, 2]
+                },
+                {
+                  text: `${subsectionStartPage}`,
+                  style: 'tocPage',
+                  alignment: 'right',
+                  margin: [0, 2, 0, 2]
+                }
+              ]);
+            });
+            
+            // Update total: each subsection gets a page (first one shares with section header)
+            // So a section with N subsections uses N pages
+            totalPagesBefore += section.subsections.length;
+          } else {
+            // Section with no subsections still takes one page
+            totalPagesBefore += 1;
+          }
+        });
+
+        // Add "Table of Figures" entry to TOC only if figures will exist
+        // Table of Figures is on page 3 (cover=1, TOC=2, Table of Figures=3)
+        // But in TOC we show relative page numbers (excluding cover and TOC), so it's page 1
+        let tableOfTablesPage = 1;
+        if (willHaveFigures) {
+          tocBody.push([
+            { 
+              text: 'Table of Figures', 
+              style: 'tocSection',
+              margin: [0, 4, 0, 4]
+            },
+            {
+              text: '1',
+              style: 'tocPage',
+              alignment: 'right',
+              margin: [0, 4, 0, 4]
+            }
+          ]);
+          tableOfTablesPage = 2; // Table of Tables comes after Table of Figures
+        }
+        
+        // Add "Table of Tables" entry to TOC only if tables will exist
+        if (willHaveTables) {
+          tocBody.push([
+            { 
+              text: 'Table of Tables', 
+              style: 'tocSection',
+              margin: [0, 4, 0, 4]
+            },
+            {
+              text: `${tableOfTablesPage}`,
+              style: 'tocPage',
+              alignment: 'right',
+              margin: [0, 4, 0, 4]
+            }
+          ]);
+        }
+
+        const tocTable: ContentTable = {
+          table: {
+            headerRows: 0,
+            widths: ['*', 'auto'],
+            body: tocBody
+          },
+          layout: 'noBorders',
+          margin: [0, 20, 0, 0]
+        };
+
+        content.push({
+          text: 'Table of Contents',
+          style: 'sectionHeader',
+          alignment: 'center',
+          margin: [0, 40, 0, 30]
+        });
+        content.push(tocTable);
+        content.push({ text: '', pageBreak: 'after' });
+        
+        // Track TOC end position for inserting Table of Figures later
+        tocEndIndex = content.length;
+      }
+
+      const hasSections = sections && sections.length > 0;
+
+      // Helper function to calculate subsection page number (same logic as TOC)
+      // Accounts for Table of Figures offset if it exists
+      const calculateSubsectionPage = (sectionIndex: number, subsectionIndex: number, sections: any[]): number => {
+        const tableOfFiguresOffset = willHaveFigures ? 1 : 0; // Add 1 page if Table of Figures exists
+        const tableOfTablesOffset = willHaveTables ? 1 : 0; // Add 1 page if Table of Tables exists
+        const totalOffset = tableOfFiguresOffset + tableOfTablesOffset;
+        let totalPagesBefore = 0;
+        for (let i = 0; i < sectionIndex; i++) {
+          if (sections[i].subsections && sections[i].subsections.length > 0) {
+            totalPagesBefore += sections[i].subsections.length;
+          } else {
+            totalPagesBefore += 1;
+          }
+        }
+        const sectionStartPage = sectionIndex === 0 ? (1 + totalOffset) : (totalPagesBefore + 1 + totalOffset);
+        
+        if (sectionIndex === 0 && subsectionIndex === 0) {
+          return sectionStartPage;
+        } else {
+          if (subsectionIndex === 0) {
+            return sectionStartPage;
+          } else {
+            return sectionStartPage + subsectionIndex;
+          }
+        }
+      };
+
+      if (hasSections) {
+        for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
+          const section = sections[sectionIndex];
+          const sectionNumber = sectionIndex + 1;
+
+          // Add page break before each section (except the first one)
+          if (sectionIndex > 0) {
+            content.push({ text: '', pageBreak: 'before' });
+          }
+
+          content.push({
+            text: `${sectionNumber}. ${section.title}`,
+            style: 'sectionHeader',
+            margin: [0, sectionIndex === 0 && report ? 0 : 20, 0, 8]
+          });
+
+          if (section.subsections && section.subsections.length > 0) {
+            for (let subsectionIndex = 0; subsectionIndex < section.subsections.length; subsectionIndex++) {
+              const subsection = section.subsections[subsectionIndex];
+              const subsectionNumber = `${sectionNumber}.${subsectionIndex + 1}`;
+              const subsectionTitle = subsection.title
+                ? `${subsectionNumber}. ${subsection.title}`
+                : `${subsectionNumber}.`;
+
+              const isFirstSubsectionInSection = subsectionIndex === 0;
+
+              // Add page break before subsections, but not for the first subsection of a section
+              // (since sections already start on new pages, and first subsection is on same page as section header)
+              if (!isFirstSubsectionInSection) {
+                content.push({ text: '', pageBreak: 'before' });
+              }
+
+              // Re-add section header for subsections after the first one in each section
+              if (!isFirstSubsectionInSection) {
+                content.push({
+                  text: `${sectionNumber}. ${section.title}`,
+                  style: 'sectionHeader',
+                  margin: [0, 0, 0, 8]
+                });
+              }
+
+              content.push({
+                text: subsectionTitle,
+                style: 'subsectionHeader',
+                margin: [0, 12, 0, 6]
+              });
+
+              if (subsection.slug === 'summary' && summary) {
+                pushHtmlContent(content, summary.content_html || summary.content);
+              } else if (subsection.slug === 'introduction' && introduction) {
+                pushHtmlContent(content, introduction.content_html || introduction.content);
+              } else if (subsection.slug === 'abbreviations' && abbreviations.length > 0) {
+                tableCounter++;
+                const tableDescription = 'List of abbreviations and their meanings used throughout this document';
+                const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                tables.push({
+                  tableNumber: tableCounter,
+                  description: tableDescription,
+                  sectionNumber,
+                  subsectionNumber: subsectionIndex + 1,
+                  page: displayedPage
+                });
+                // Add table description
+                content.push({
+                  text: `Table ${tableCounter}: ${tableDescription}`,
+                  style: 'tableCaption',
+                  margin: [0, 6, 0, 6],
+                  fontSize: 12 // Increased fontSize instead of bold
+                });
+                content.push(buildAbbreviationsTable());
+              } else if (subsection.slug === 'tariffs' && tariffs.length > 0) {
+                tableCounter++;
+                const tableDescription = 'Energy source tariffs showing unit costs per source';
+                const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                tables.push({
+                  tableNumber: tableCounter,
+                  description: tableDescription,
+                  sectionNumber,
+                  subsectionNumber: subsectionIndex + 1,
+                  page: displayedPage
+                });
+                // Add table description
+                content.push({
+                  text: `Table ${tableCounter}: ${tableDescription}`,
+                  style: 'tableCaption',
+                  margin: [0, 6, 0, 6],
+                  fontSize: 12 // Increased fontSize instead of bold
+                });
+                content.push(buildTariffsTable());
+              } else if (subsection.slug === 'bills' && bills.length > 0) {
+                tableCounter++;
+                const periodText = getBillsPeriodText(bills);
+                const tableDescription = `Energy consumption and cost for the last ${periodText}`;
+                const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                tables.push({
+                  tableNumber: tableCounter,
+                  description: tableDescription,
+                  sectionNumber,
+                  subsectionNumber: subsectionIndex + 1,
+                  page: displayedPage
+                });
+                // Calculate totals for the paragraph
+                const totalEnergy = bills.reduce((sum, bill) => {
+                  const energy = typeof bill.energy_consumption_kwh === 'number' 
+                    ? bill.energy_consumption_kwh 
+                    : parseFloat(bill.energy_consumption_kwh ?? '0');
+                  return sum + (Number.isFinite(energy) ? energy : 0);
+                }, 0);
+                
+                const totalCost = bills.reduce((sum, bill) => {
+                  const cost = typeof bill.value === 'number' ? bill.value : parseFloat(bill.value ?? '0');
+                  return sum + (Number.isFinite(cost) ? cost : 0);
+                }, 0);
+
+                // Calculate figure number (will be figureCounter + 1 if chart exists)
+                const figureNum = billsChartDataUrl ? figureCounter + 1 : figureCounter;
+
+                // Add paragraph before table
+                content.push({
+                  text: `The total annual electricity consumption is ${formatEnergy(totalEnergy)} kWh/${periodText}, which is equivalent to ${formatCurrency(totalCost)} NIS/${periodText}, table(${tableCounter}) shows the electricity consumption for the last ${periodText} and illustrated in figure (${figureNum}).`,
+                  style: 'bodyText',
+                  margin: [0, 0, 0, 12]
+                });
+
+                // Add table description
+                content.push({
+                  text: `Table ${tableCounter}: ${tableDescription}`,
+                  style: 'tableCaption',
+                  margin: [0, 6, 0, 6],
+                  fontSize: 12 // Increased fontSize instead of bold
+                });
+                content.push(buildBillsTable());
+                if (billsChartDataUrl) {
+                  figureCounter++;
+                  const figureCaption = `${tableDescription}`;
+                  const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
+                  // Calculate subsection page number (relative to content start, already accounts for Table of Figures)
+                  // This is the displayed page number (cover and TOC are excluded from numbering)
+                  const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                  
+                  // Track figure
+                  figures.push({
+                    figureNumber: figureCounter,
+                    caption: figureCaption,
+                    sectionNumber,
+                    subsectionNumber: subsectionIndex + 1,
+                    page: displayedPage,
+                    type: 'chart'
+                  });
+                  
+                  content.push({
+                    image: billsChartDataUrl,
+                    width: 500,
+                    alignment: 'center',
+                    margin: [0, 12, 0, 6]
+                  });
+                  // Add caption under the figure
+                  content.push({
+                    text: figureLabel,
+                    style: 'chartCaption',
+                    alignment: 'center',
+                    margin: [0, 0, 0, 12]
+                  });
+                  
+                  // Add bills analysis if available
+                  if (billsAnalysis) {
+                    content.push({
+                      text: billsAnalysis,
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+                } else {
+                  content.push({
+                    text: 'Bills overview chart is available in the document viewer.',
+                    style: 'infoText',
+                    margin: [0, 0, 0, 12]
+                    // Removed italics to avoid font loading
+                  });
+                }
+              } else if (subsection.slug === 'electricity_balance' && electricityBalance.length > 0) {
+                // Calculate table number for reference in intro text
+                let introTableNum = tableCounter + 1;
+                for (let sIdx = sectionIndex; sIdx < sections.length; sIdx++) {
+                  const sec = sections[sIdx];
+                  if (sec.subsections) {
+                    for (let ssIdx = (sIdx === sectionIndex ? subsectionIndex + 1 : 0); ssIdx < sec.subsections.length; ssIdx++) {
+                      const ss = sec.subsections[ssIdx];
+                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                          (ss.slug === 'bills' && bills.length > 0) ||
+                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0)) {
+                        introTableNum++;
+                      }
+                    }
+                  }
+                }
+
+                // Add introductory text
+                content.push({
+                  text: `Energy balance is used to know where energy is being used; table (${introTableNum}) shows all the systems and equipment that consumed electricity and its percentage from the total of electricity consumption and illustrated in the figures below.`,
+                  style: 'bodyText',
+                  margin: [0, 0, 0, 12]
+                });
+
+                // Add table
+                tableCounter++;
+                const tableDescription = 'Percentage of Energy Consumption in Different Systems Consumption';
+                const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                tables.push({
+                  tableNumber: tableCounter,
+                  description: tableDescription,
+                  sectionNumber,
+                  subsectionNumber: subsectionIndex + 1,
+                  page: displayedPage
+                });
+
+                content.push({
+                  text: `Table ${tableCounter}: ${tableDescription}`,
+                  style: 'tableCaption',
+                  margin: [0, 6, 0, 6],
+                  fontSize: 12
+                });
+                content.push(buildElectricityBalanceTable());
+
+                // Add pie chart if available
+                if (electricityBalanceChartDataUrl) {
+                  figureCounter++;
+                  const figureCaption = 'Electricity Balance';
+                  const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
+                  
+                  // Track figure
+                  figures.push({
+                    figureNumber: figureCounter,
+                    caption: figureCaption,
+                    sectionNumber,
+                    subsectionNumber: subsectionIndex + 1,
+                    page: displayedPage,
+                    type: 'chart'
+                  });
+                  
+                  content.push({
+                    image: electricityBalanceChartDataUrl,
+                    width: 500,
+                    alignment: 'center',
+                    margin: [0, 12, 0, 6]
+                  });
+                  // Add caption under the figure
+                  content.push({
+                    text: figureLabel,
+                    style: 'chartCaption',
+                    alignment: 'center',
+                    margin: [0, 0, 0, 12]
+                  });
+                }
+
+                // Add Sankey chart if available
+                if (electricityBalanceSankeyDataUrl) {
+                  figureCounter++;
+                  const figureCaption = 'Load Type Usage Percentage';
+                  const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
+                  
+                  // Track figure
+                  figures.push({
+                    figureNumber: figureCounter,
+                    caption: figureCaption,
+                    sectionNumber,
+                    subsectionNumber: subsectionIndex + 1,
+                    page: displayedPage,
+                    type: 'chart'
+                  });
+                  
+                  content.push({
+                    image: electricityBalanceSankeyDataUrl,
+                    width: 500,
+                    alignment: 'center',
+                    margin: [0, 12, 0, 6]
+                  });
+                  // Add caption under the figure
+                  content.push({
+                    text: figureLabel,
+                    style: 'chartCaption',
+                    alignment: 'center',
+                    margin: [0, 0, 0, 12]
+                  });
+                }
+
+                // Add analysis text if available
+                if (electricityBalanceAnalysis) {
+                  content.push({
+                    text: electricityBalanceAnalysis,
+                    style: 'bodyText',
+                    margin: [0, 0, 0, 12],
+                    alignment: 'left'
+                  });
+                }
+              } else if (subsection.subsection_type === 'pdf') {
+                content.push({
+                  text: 'PDF attachments are available in the web application.',
+                  style: 'infoText',
+                  margin: [0, 0, 0, 10]
+                  // Removed italics to avoid font loading
+                });
+              } else if (subsection.subsection_type === 'images') {
+                // Handle images - could be array of objects {base64, caption} or {path, caption}, or strings, JSON string, or null
+                let imageData: Array<{ path?: string; base64?: string; caption?: string }> = [];
+                if (Array.isArray(subsection.images)) {
+                  // Check if it's an array of objects with base64/path/caption or just strings
+                  imageData = subsection.images.map((img: any) => {
+                    if (typeof img === 'string') {
+                      // If it's a base64 string, use it directly
+                      if (img.startsWith('data:image/')) {
+                        return { base64: img };
+                      }
+                      return { path: img };
+                    } else if (img && typeof img === 'object') {
+                      // Support both base64 and path for backward compatibility
+                      return { 
+                        base64: img.base64, 
+                        path: img.path, 
+                        caption: img.caption 
+                      };
+                    } else {
+                      return { path: String(img) };
+                    }
+                  });
+                } else if (typeof subsection.images === 'string') {
+                  const imagesString: string = subsection.images; // Store in variable to preserve type
+                  try {
+                    const parsed = JSON.parse(imagesString);
+                    if (Array.isArray(parsed)) {
+                      imageData = parsed.map((img: any) => {
+                        if (typeof img === 'string') {
+                          if (img.startsWith('data:image/')) {
+                            return { base64: img };
+                          }
+                          return { path: img };
+                        } else if (img && typeof img === 'object') {
+                          return { 
+                            base64: img.base64, 
+                            path: img.path, 
+                            caption: img.caption 
+                          };
+                        } else {
+                          return { path: String(img) };
+                        }
+                      });
+                    } else {
+                      if (imagesString.startsWith('data:image/')) {
+                        imageData = [{ base64: imagesString }];
+                      } else {
+                        imageData = [{ path: imagesString }];
+                      }
+                    }
+                  } catch {
+                    // If not JSON, treat as single image URL or base64
+                    if (imagesString.startsWith('data:image/')) {
+                      imageData = [{ base64: imagesString }];
+                    } else {
+                      imageData = [{ path: imagesString }];
+                    }
+                  }
+                } else if (subsection.images) {
+                  imageData = [{ path: String(subsection.images) }];
+                }
+                
+                console.log('Processing images subsection:', subsection.id, 'Raw images:', subsection.images, 'Parsed data:', imageData);
+                
+                if (imageData.length === 0) {
+                  console.warn('No images found for subsection:', subsection.id);
+                  content.push({
+                    text: 'No images available for this subsection.',
+                    style: 'infoText',
+                    margin: [0, 0, 0, 10]
+                    // Removed italics to avoid font loading
+                  });
+                } else {
+                  for (const imageItem of imageData) {
+                    try {
+                      let dataUrl: string | null = null;
+                      
+                      // Use base64 directly if available, otherwise load from path
+                      if (imageItem.base64) {
+                        console.log('Using base64 image for PDF:', imageItem.base64.substring(0, 50) + '...');
+                        dataUrl = imageItem.base64;
+                      } else if (imageItem.path) {
+                        console.log('Loading image for PDF:', imageItem.path);
+                        dataUrl = await resolveImageData(imageItem.path);
+                      }
+                      
+                      if (dataUrl && dataUrl.startsWith('data:image/')) {
+                        const imageSource = imageItem.base64 ? 'base64' : (imageItem.path || 'unknown');
+                        console.log('Image loaded successfully for PDF:', imageSource, 'Data URL length:', dataUrl.length, 'Format:', dataUrl.substring(0, 30) + '...');
+                        // Ensure it's a valid base64 data URL for pdfmake
+                        // pdfmake expects data URLs in format: data:image/type;base64,base64data
+                        // Track figure before adding image
+                        figureCounter++;
+                        const imageCaption = imageItem.caption || 'Image';
+                        const figureLabel = `Figure ${figureCounter}: ${imageCaption}`;
+                        const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                        
+                        // Track figure
+                        figures.push({
+                          figureNumber: figureCounter,
+                          caption: imageCaption,
+                          sectionNumber,
+                          subsectionNumber: subsectionIndex + 1,
+                          page: displayedPage,
+                          type: 'image'
+                        });
+                        
+                        if (!dataUrl.includes(';base64,')) {
+                          console.warn('Data URL missing base64 marker, attempting to fix');
+                          // Try to fix the format if needed
+                          const fixedUrl = dataUrl.replace('data:image/', 'data:image/').replace(',', ';base64,');
+                          content.push({
+                            image: fixedUrl,
+                            width: 420,
+                            alignment: 'center',
+                            margin: [0, 10, 0, 10]
+                          });
+                        } else {
+                          // Use the data URL directly
+                          content.push({
+                            image: dataUrl,
+                            width: 420,
+                            alignment: 'center',
+                            margin: [0, 10, 0, 10]
+                          });
+                        }
+                        
+                        // Add caption under the image
+                        content.push({
+                          text: figureLabel,
+                          alignment: 'center',
+                          margin: [0, 0, 0, 10],
+                          fontSize: 10,
+                          color: '#666666'
+                          // Removed italics to avoid font loading
+                        });
+                      } else {
+                        console.warn('Failed to load image for PDF - invalid data URL:', imageItem.path, 'Data URL:', dataUrl ? dataUrl.substring(0, 50) + '...' : 'null');
+                        content.push({
+                          text: `[Image could not be loaded: ${imageItem.path}]`,
+                          style: 'infoText',
+                          margin: [0, 0, 0, 10],
+                          color: '#999999'
+                          // Removed italics to avoid font loading
+                        });
+                      }
+                    } catch (error) {
+                      console.error('Error loading image for PDF:', imageItem.path, error);
+                      content.push({
+                        text: `[Error loading image: ${imageItem.path}]`,
+                        style: 'infoText',
+                        margin: [0, 0, 0, 10],
+                        color: '#ff0000'
+                        // Removed italics to avoid font loading
+                      });
+                    }
+                  }
+                }
+              } else if (subsection.content_html) {
+                pushHtmlContent(content, subsection.content_html);
+              } else {
+                const subsectionAny = subsection as unknown as Record<string, unknown>;
+                const rawContent =
+                  (subsectionAny?.content_text as string | undefined) ??
+                  (subsectionAny?.content_plain as string | undefined) ??
+                  (subsectionAny?.content as string | undefined) ??
+                  null;
+
+                if (rawContent) {
+                  content.push({
+                    text: rawContent,
+                    style: 'bodyText',
+                    margin: [0, 0, 0, 10]
+                  });
+                } else {
+                  content.push({
+                    text: 'No content available for this subsection.',
+                    style: 'infoText',
+                    margin: [0, 0, 0, 10]
+                    // Removed italics to avoid font loading
+                  });
+                }
+              }
+            }
+          } else {
+            content.push({
+              text: 'No subsections available.',
+              style: 'infoText',
+              margin: [0, 0, 0, 10]
+              // Removed italics to avoid font loading
+            });
+          }
+        }
+      } else {
+        content.push({
+          text: 'No sections available in this document.',
+          style: 'infoText'
+          // Removed italics to avoid font loading
+        });
+      }
+
+      // Insert Table of Figures after TOC if figures exist
+      if (figures.length > 0 && tocEndIndex > -1) {
+        const figuresTocBody: any[] = [];
+        
+        figures.forEach((figure) => {
+          figuresTocBody.push([
+            { 
+              text: `Figure ${figure.figureNumber}: ${figure.caption}`, 
+              style: 'tocSection',
+              margin: [0, 4, 0, 4]
+            },
+            {
+              text: `${figure.page}`,
+              style: 'tocPage',
+              alignment: 'right',
+              margin: [0, 4, 0, 4]
+            }
+          ]);
+        });
+
+        const figuresTocTable: ContentTable = {
+          table: {
+            headerRows: 0,
+            widths: ['*', 'auto'],
+            body: figuresTocBody
+          },
+          layout: 'noBorders',
+          margin: [0, 20, 0, 0]
+        };
+
+        const tableOfFiguresContent: Content[] = [
+          {
+            text: 'Table of Figures',
+            style: 'sectionHeader',
+            alignment: 'center',
+            margin: [0, 40, 0, 30]
+          },
+          figuresTocTable,
+          { text: '', pageBreak: 'after' }
+        ];
+
+        // Insert Table of Figures right after TOC
+        content.splice(tocEndIndex, 0, ...tableOfFiguresContent);
+        tocEndIndex += tableOfFiguresContent.length; // Update position for Table of Tables
+      }
+      
+      // Insert Table of Tables after Table of Figures (or after TOC if no figures)
+      if (tables.length > 0 && tocEndIndex > -1) {
+        const tablesTocBody: any[] = [];
+        
+        tables.forEach((table) => {
+          tablesTocBody.push([
+            { 
+              text: `Table ${table.tableNumber}: ${table.description}`, 
+              style: 'tocSection',
+              margin: [0, 4, 0, 4]
+            },
+            {
+              text: `${table.page}`,
+              style: 'tocPage',
+              alignment: 'right',
+              margin: [0, 4, 0, 4]
+            }
+          ]);
+        });
+
+        const tablesTocTable: ContentTable = {
+          table: {
+            headerRows: 0,
+            widths: ['*', 'auto'],
+            body: tablesTocBody
+          },
+          layout: 'noBorders',
+          margin: [0, 20, 0, 0]
+        };
+
+        const tableOfTablesContent: Content[] = [
+          {
+            text: 'Table of Tables',
+            style: 'sectionHeader',
+            alignment: 'center',
+            margin: [0, 40, 0, 30]
+          },
+          tablesTocTable,
+          { text: '', pageBreak: 'after' }
+        ];
+
+        // Insert Table of Tables right after Table of Charts (or after TOC if no charts)
+        content.splice(tocEndIndex, 0, ...tableOfTablesContent);
+      }
+
+      const documentTitle = report?.report_title || doc?.title || 'Energy Audit Report';
+
+  const hasCoverPage = !!report;
+  const hasTOC = hasCoverPage && sections && sections.length > 0;
+  
+  const docDefinition: any = {
+    info: {
+      title: documentTitle
+    },
+    pageSize: 'A4',
+    pageMargins: [40, 60, 40, 60],
+    // Fonts are configured globally - don't override here
+    // pdfmake will use the fonts configured in the initialization
+    header: (currentPage: number) => {
+      if (!headerImageData) {
+        return { text: '' };
+      }
+
+      if (hasCoverPage && currentPage === 1) {
+        return { text: '' };
+      }
+
+      return {
+        stack: [
+          {
+            image: headerImageData,
+            width: 520,
+            alignment: 'center',
+            margin: [0, 0, 0, 0]
+          }
+        ],
+        margin: [40, 10, 40, 10]
+      };
+    },
+    footer: (currentPage: number, pageCount: number) => {
+      // Exclude cover page (page 1) and TOC page (page 2) from numbering
+      // Table of Figures (page 3) and Table of Tables (page 4) ARE included in page numbering
+      if (hasCoverPage && currentPage === 1) {
+        // Return empty footer for cover page
+        return {
+          text: '',
+          alignment: 'center',
+          margin: [0, 0, 0, 20],
+          fontSize: 9,
+          color: '#555555'
+        };
+      }
+      
+      if (hasTOC && currentPage === 2) {
+        // Return empty footer for TOC page
+        return {
+          text: '',
+          alignment: 'center',
+          margin: [0, 0, 0, 20],
+          fontSize: 9,
+          color: '#555555'
+        };
+      }
+      
+      // For pages after cover and TOC, adjust numbering
+      // Cover (1) + TOC (1) = subtract 2 from page number
+      // Table of Figures (page 3) gets number "1", Table of Tables (page 4) gets number "2", first section (page 5) gets number "3", etc.
+      const displayPage = hasTOC ? currentPage - 2 : (hasCoverPage ? currentPage - 1 : currentPage);
+      
+      return {
+        text: `${displayPage}`,
+        alignment: 'center',
+        margin: [0, 0, 0, 20],
+        fontSize: 9,
+        color: '#555555'
+      };
+    },
+    content,
+    styles: {
+      coverTitle: { fontSize: 28, color: '#228B22' }, // Increased fontSize instead of bold
+      coverSubtitle: { fontSize: 14, color: '#555555' },
+      sectionHeader: { fontSize: 20, color: '#228B22' }, // Increased fontSize instead of bold
+      subsectionHeader: { fontSize: 15, color: '#4a4a4a' }, // Increased fontSize instead of bold
+      bodyText: { fontSize: 11, lineHeight: 1.4 },
+      infoText: { fontSize: 11, color: '#666666' },
+      tableHeader: {
+        fontSize: 11, // Increased fontSize instead of bold
+        fillColor: '#228B22',
+        color: '#ffffff',
+        alignment: 'left',
+        margin: [4, 6, 4, 6]
+      },
+      tableCell: { margin: [4, 6, 4, 6], fontSize: 10 },
+      tableCaption: {
+        fontSize: 12, // Increased fontSize instead of bold
+        color: '#333333',
+        margin: [0, 6, 0, 6]
+      },
+      tocHeader: {
+        fontSize: 13, // Increased fontSize instead of bold
+        color: '#228B22',
+        margin: [0, 8, 0, 8]
+      },
+      tocSection: {
+        fontSize: 12, // Increased fontSize instead of bold
+        color: '#333333',
+        margin: [0, 4, 0, 4]
+      },
+      tocSubsection: {
+        fontSize: 10,
+        color: '#555555',
+        margin: [20, 2, 0, 2]
+      },
+      tocPage: {
+        fontSize: 11,
+        color: '#333333',
+        margin: [0, 4, 0, 4]
+      },
+      tocDots: {
+        fontSize: 6,
+        color: '#999999'
+      },
+      chartCaption: {
+        fontSize: 10,
+        color: '#666666'
+        // Removed italics to avoid font loading
+      }
+    },
+    defaultStyle: {
+      fontSize: 11,
+      lineHeight: 1.4,
+      color: '#333333'
+      // No font specified - pdfmake will use its absolute default
+    },
+  };
+
+      try {
+        // Ensure Roboto fonts are not configured if they're not available
+        const hasRobotoFonts = (pdfMake as any).vfs && 
+          (pdfMake as any).vfs['Roboto-Regular.ttf'] && 
+          (pdfMake as any).vfs['Roboto-Medium.ttf'] &&
+          (pdfMake as any).vfs['Roboto-Italic.ttf'] &&
+          (pdfMake as any).vfs['Roboto-MediumItalic.ttf'];
+        
+        if (!hasRobotoFonts) {
+          // Completely remove Roboto font configuration
+          if ((pdfMake as any).fonts && (pdfMake as any).fonts.Roboto) {
+            delete (pdfMake as any).fonts.Roboto;
+          }
+          // Ensure fonts object exists but is empty or doesn't reference Roboto
+          if (!(pdfMake as any).fonts) {
+            (pdfMake as any).fonts = {};
+          }
+          console.log('Roboto fonts not available - using pdfmake defaults');
+        }
+        
+        const pdfDoc = pdfMake.createPdf(docDefinition);
+        
+        // The download method will generate and download the PDF
+        // Font errors are caught by our global error handlers and won't break functionality
+        pdfDoc.download(`${documentTitle.replace(/\s+/g, '_')}.pdf`);
+        showNotification('PDF generated successfully!', 'success');
+      } catch (pdfError: any) {
+        // Handle font-related errors specifically
+        if (pdfError?.message?.includes('not found in virtual file system') || 
+            pdfError?.message?.includes('.afm') ||
+            pdfError?.message?.includes('font') ||
+            pdfError?.message?.includes('Roboto')) {
+          console.error('PDF font error:', pdfError);
+          
+          // Clear Roboto fonts and try again
+          if ((pdfMake as any).fonts && (pdfMake as any).fonts.Roboto) {
+            delete (pdfMake as any).fonts.Roboto;
+          }
+          
+          try {
+            const pdfDoc = pdfMake.createPdf(docDefinition);
+            pdfDoc.download(`${documentTitle.replace(/\s+/g, '_')}.pdf`);
+            showNotification('PDF generated (using default fonts)', 'success');
+          } catch (retryError) {
+            console.error('PDF generation failed after retry:', retryError);
+            showNotification('PDF generation failed. Please try again.', 'error');
+          }
+        } else {
+          throw pdfError; // Re-throw non-font errors
+        }
+      }
+    } catch (error) {
+      console.error('PDF generation error:', error);
+      showNotification(error instanceof Error ? error.message : 'Failed to generate PDF', 'error');
+    }
+  };
+
+  // Subsection management
+  function handleAddSubsectionClick(sectionId: number) {
+    console.log('handleAddSubsectionClick called with sectionId:', sectionId);
+    console.log('doc:', doc);
+    if (!doc) {
+      console.log('No doc, returning early');
+      return;
+    }
+    console.log('Setting pendingSectionId and showing modal');
+    setPendingSectionId(sectionId);
+    setModalScreen('select');
+    setShowSubsectionTypeModal(true);
+    console.log('Modal state set to true, showSubsectionTypeModal should be:', true);
+  }
+
+  async function handleSubsectionTypeSelect(selectedType: string) {
+    if (!doc || !pendingSectionId) return;
+    
+    const selectedDeviceCategory = deviceCategories.find((category) => category.slug === selectedType);
+    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance'].includes(selectedType) || !!selectedDeviceCategory;
+    
+    if (isFixedType) {
+      // Add fixed subsection directly
+      setShowSubsectionTypeModal(false);
+      setSaving(true);
+      try {
+        const fixedTitles: Record<string, string> = {
+          'summary': 'Summary',
+          'introduction': 'Introduction',
+          'abbreviations': 'Abbreviations',
+          'tariffs': 'Tariffs',
+          'bills': 'Understanding Energy Bills',
+          'electricity_balance': 'Electricity Balance'
+        };
+        let subsectionTitle = fixedTitles[selectedType];
+        let subsectionSlug = selectedType;
+
+        if (selectedDeviceCategory) {
+          subsectionTitle = `${selectedDeviceCategory.name} System`;
+          subsectionSlug = selectedDeviceCategory.slug;
+        }
+
+        if (!subsectionTitle) {
+          showNotification("Unknown subsection type selected", 'error');
+          setSaving(false);
+          setPendingSectionId(null);
+          setModalScreen('select');
+          return;
+        }
+
+        await addSubsection(doc.id, {
+          section_id: pendingSectionId,
+          title: subsectionTitle,
+          subsection_type: 'text',
+          slug: subsectionSlug,
+          content_html: '',
+          is_published: true,
+        });
+        await load();
+        showNotification("Subsection added successfully", 'success');
+      } catch (e: any) {
+        showNotification(e?.message ?? "Failed to add subsection", 'error');
+      } finally {
+        setSaving(false);
+        setPendingSectionId(null);
+        setModalScreen('select');
+      }
+    } else {
+      // Show form screen for text/images/pdf
+      setSelectedTypeForForm(selectedType);
+      setNewSubsectionType(selectedType as SubsectionType);
+      setNewSubsectionTitle('');
+      setNewSubsectionContent('');
+      setNewSubsectionImages([]);
+      setNewSubsectionPdf(null);
+      setModalScreen('form');
+    }
+  }
+
+  async function handleSaveSubsectionForm() {
+    if (!doc || !pendingSectionId) return;
+    
+    if (newSubsectionType === 'text' && !newSubsectionContent.trim()) {
+      showNotification("Content is required for text subsections", 'error');
+      return;
+    }
+    if (newSubsectionType === 'images' && newSubsectionImages.length === 0) {
+      showNotification("At least one image is required for image subsections", 'error');
+      return;
+    }
+    if (newSubsectionType === 'pdf' && !newSubsectionPdf) {
+      showNotification("PDF file is required for PDF subsections", 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await addSubsection(doc.id, {
+        section_id: pendingSectionId,
+        title: newSubsectionTitle || null,
+        subsection_type: newSubsectionType,
+        content_html: newSubsectionType === 'text' ? newSubsectionContent : '',
+        images: newSubsectionType === 'images' ? newSubsectionImages : undefined,
+        pdf_file: newSubsectionType === 'pdf' ? (newSubsectionPdf || undefined) : undefined,
+        is_published: true,
+      });
+      setNewSubsectionSectionId(null);
+      setNewSubsectionTitle("");
+      setNewSubsectionContent("");
+      setNewSubsectionImages([]);
+      setNewSubsectionPdf(null);
+      setShowSubsectionTypeModal(false);
+      setModalScreen('select');
+      setSelectedTypeForForm(null);
+      setPendingSectionId(null);
+      await load();
+      showNotification("Subsection added successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to add subsection", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function addNewSubsection() {
+    if (!doc || !newSubsectionSectionId) return;
+    if (newSubsectionType === 'text' && !newSubsectionContent.trim()) {
+      showNotification("Content is required for text subsections", 'error');
+      return;
+    }
+    if (newSubsectionType === 'images' && newSubsectionImages.length === 0) {
+      showNotification("At least one image is required for image subsections", 'error');
+      return;
+    }
+    if (newSubsectionType === 'pdf' && !newSubsectionPdf) {
+      showNotification("PDF file is required for PDF subsections", 'error');
+      return;
+    }
+
+    setSaving(true);
+    try {
+      await addSubsection(doc.id, {
+        section_id: newSubsectionSectionId,
+        title: newSubsectionTitle || null,
+        subsection_type: newSubsectionType,
+        content_html: newSubsectionType === 'text' ? newSubsectionContent : '',
+        images: newSubsectionType === 'images' ? newSubsectionImages : undefined,
+        pdf_file: newSubsectionType === 'pdf' ? (newSubsectionPdf || undefined) : undefined,
+        is_published: true,
+      });
+      setNewSubsectionSectionId(null);
+      setNewSubsectionTitle("");
+      setNewSubsectionContent("");
+      setNewSubsectionImages([]);
+      setNewSubsectionPdf(null);
+      await load();
+      showNotification("Subsection added successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to add subsection", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function editSubsection(subsection: DocumentSubsection) {
+    if (!doc) return;
+    const title = prompt("Subsection title (leave empty for none)", subsection.title ?? "") ?? subsection.title ?? "";
+    setSaving(true);
+    try {
+      await updateSubsection(doc.id, subsection.id, { title });
+      await load();
+      showNotification("Subsection updated successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to update subsection", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function removeSubsection(subsection: DocumentSubsection) {
+    if (!doc) return;
+    
+    if (!window.confirm(`Delete subsection "${subsection.title || 'Untitled'}"?`)) return;
+    setSaving(true);
+    try {
+      await deleteSubsection(doc.id, subsection.id);
+      // Update local state instead of reloading
+      setSections(prevSections => 
+        prevSections.map(section => {
+          if (section.subsections) {
+            return {
+              ...section,
+              subsections: section.subsections.filter(ss => ss.id !== subsection.id)
+            };
+          }
+          return section;
+        })
+      );
+      showNotification("Subsection deleted successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to delete subsection", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function moveSubsection(subsectionId: number, sectionId: number, direction: -1 | 1) {
+    if (!doc) return;
+    const section = sections.find(s => s.id === sectionId);
+    if (!section || !section.subsections) return;
+    
+    const currentIndex = section.subsections.findIndex(s => s.id === subsectionId);
+    if (currentIndex === -1) return;
+    const newIndex = currentIndex + direction;
+    if (newIndex < 0 || newIndex >= section.subsections.length) return;
+
+    const newSubsections = [...section.subsections];
+    [newSubsections[currentIndex], newSubsections[newIndex]] = [newSubsections[newIndex], newSubsections[currentIndex]];
+    
+    setSaving(true);
+    try {
+      await setSubsectionOrder(doc.id, newSubsections.map(s => s.id));
+      await load();
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to reorder subsection", 'error');
+      await load();
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function moveSubsectionToSection(subsectionId: number, fromSectionId: number, toSectionId: number) {
+    if (!doc) return;
+    if (fromSectionId === toSectionId) return;
+    setSaving(true);
+    try {
+      await updateSubsection(doc.id, subsectionId, { section_id: toSectionId });
+      await load();
+      showNotification("Subsection moved successfully", 'success');
+    } catch (e: any) {
+      showNotification(e?.message ?? "Failed to move subsection", 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  const baseFixedSubsectionOptions = useMemo(() => [
+    { value: 'summary', label: 'Summary (Fixed)', category: 'fixed' },
+    { value: 'introduction', label: 'Introduction (Fixed)', category: 'fixed' },
+    { value: 'abbreviations', label: 'Abbreviations (Fixed)', category: 'fixed' },
+    { value: 'tariffs', label: 'Tariffs (Fixed)', category: 'fixed' },
+    { value: 'bills', label: 'Understanding Energy Bills (Fixed)', category: 'fixed' },
+    { value: 'electricity_balance', label: 'Electricity Balance (Fixed)', category: 'fixed' },
+  ], []);
+
+  const deviceCategoryOptions = useMemo(() => 
+    deviceCategories.map((category) => ({
+      value: category.slug,
+      label: `${category.name} System (Fixed)`,
+      category: 'deviceCategory',
+      categoryId: category.id,
+    }))
+  , [deviceCategories]);
+
+  const regularSubsectionOptions = useMemo(() => [
+    { value: 'text', label: 'Text', category: 'regular' },
+    { value: 'images', label: 'Images', category: 'regular' },
+    { value: 'pdf', label: 'PDF', category: 'regular' },
+  ], []);
+
+  const subsectionTypeOptions = useMemo(() => [
+    ...baseFixedSubsectionOptions,
+    ...deviceCategoryOptions,
+    ...regularSubsectionOptions,
+  ], [baseFixedSubsectionOptions, deviceCategoryOptions, regularSubsectionOptions]);
+
+  // Get all used fixed type slugs from existing subsections
+  const usedFixedTypes = useMemo(() => {
+    const used = new Set<string>();
+    sections.forEach(section => {
+      section.subsections?.forEach(subsection => {
+        if (subsection.slug) {
+          used.add(subsection.slug);
+        }
+      });
+    });
+    return used;
+  }, [sections]);
+
+  // Filter out used fixed types
+  const availableFixedTypes = useMemo(() => 
+    subsectionTypeOptions.filter(opt => 
+      opt.category !== 'regular' && !usedFixedTypes.has(opt.value)
+    ), [subsectionTypeOptions, usedFixedTypes]
+  );
+  const regularTypes = useMemo(() => 
+    subsectionTypeOptions.filter(opt => opt.category === 'regular'), [subsectionTypeOptions]
+  );
+
+  // Memoize RichEditor to prevent unmounting - only recreate when type/screen changes, not on content changes
+  const richEditorElement = useMemo(() => {
+    if (newSubsectionType !== 'text' || modalScreen !== 'form') return null;
+    return (
+      <div 
+        key={`rich-editor-wrapper-${pendingSectionId}-${selectedTypeForForm}`}
+        style={{ display: 'block', position: 'relative' }}
+      >
+        <label className="block text-sm font-medium text-gray-700 mb-2">Content</label>
+        <div 
+          onFocus={(e) => e.stopPropagation()}
+          onBlur={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          onMouseDown={(e) => e.stopPropagation()}
+          style={{ minHeight: '200px', position: 'relative', zIndex: 1 }}
+        >
+          <RichEditor
+            value={newSubsectionContent}
+            onChange={setNewSubsectionContent}
+          />
         </div>
       </div>
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [newSubsectionType, modalScreen, pendingSectionId, selectedTypeForForm]);
 
-      {/* Blocks ordering */}
-      <div className="mb-6 border rounded p-4">
-        <h2 className="font-semibold mb-3">Blocks Order</h2>
-        <ul className="space-y-2">
-          {blocks.map((b, i) => (
-            <li key={b.id} className="flex items-center justify-between border rounded p-2">
-              <div>
-                <div className="font-medium">{labelForBlock(b)}</div>
-                {b.block_type === "subsection" && (
-                  <div className="text-sm text-gray-600">Subsection #{b.subsection_id} — {b.subsection?.title ?? "Untitled"}</div>
+  console.log('Render - showSubsectionTypeModal:', showSubsectionTypeModal);
+  console.log('Render - typeof document:', typeof document);
+  console.log('Render - document.body:', typeof document !== 'undefined' ? document.body : 'undefined');
+
+  if (loading) return <div className="p-4"><p>Loading…</p></div>;
+  if (error) return <div className="p-4"><p className="text-red-600">{error}</p></div>;
+  if (!doc) return <div className="p-4"><p>Not found.</p></div>;
+
+  const modalElement = showSubsectionTypeModal ? (
+    <div 
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 9999,
+        padding: '20px'
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          setShowSubsectionTypeModal(false);
+          setPendingSectionId(null);
+        }
+      }}
+    >
+      <div 
+        className="bg-white rounded-lg shadow-2xl flex flex-col" 
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          maxHeight: '90vh',
+          width: '100%',
+          maxWidth: modalScreen === 'form' ? '800px' : '500px',
+          margin: '0 auto'
+        }}
+      >
+        {modalScreen === 'select' ? (
+          <>
+            {/* Modal Header */}
+            <div 
+              className="pr-6 py-4 border-b border-gray-200"
+              style={{
+                paddingLeft: '20px'
+              }}
+            >
+              <h3 className="text-2xl font-semibold text-gray-800">Select Subsection Type</h3>
+            </div>
+            
+            {/* Modal Body */}
+            <div 
+              className="pr-6 py-4 overflow-y-auto"
+              style={{
+                flex: '1 1 auto',
+                maxHeight: 'calc(90vh - 140px)',
+                paddingLeft: '40px'
+              }}
+            >
+              <div className="space-y-4">
+                {availableFixedTypes.length > 0 && (
+                  <div>
+                    <label className="block text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Fixed Types</label>
+                    <div className="grid grid-cols-2 gap-2">
+                      {availableFixedTypes.map((option) => (
+                        <button
+                          key={option.value}
+                          type="button"
+                          onClick={() => handleSubsectionTypeSelect(option.value)}
+                          className="text-left px-3 py-2 bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-lg transition-all duration-200 hover:shadow-sm hover:border-blue-300 text-sm font-medium text-gray-700"
+                        >
+                          {option.label.replace(' (Fixed)', '')}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-3 uppercase tracking-wide">Regular Types</label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {regularTypes.map((option) => (
+                      <button
+                        key={option.value}
+                        type="button"
+                        onClick={() => handleSubsectionTypeSelect(option.value)}
+                        className="text-left px-3 py-2 bg-gray-50 hover:bg-gray-100 border border-gray-200 rounded-lg transition-all duration-200 hover:shadow-sm hover:border-gray-300 text-sm font-medium text-gray-700"
+                      >
+                        {option.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+            
+            {/* Modal Footer */}
+            <div 
+              className="pr-6 py-4 border-t border-gray-200"
+              style={{
+                paddingLeft: '20px'
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSubsectionTypeModal(false);
+                  setPendingSectionId(null);
+                  setModalScreen('select');
+                }}
+                className="w-full px-4 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg transition-all duration-200 font-semibold hover:shadow-md"
+              >
+                Cancel
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            {/* Form Screen Header */}
+            <div 
+              className="pr-6 py-4 border-b border-gray-200 flex items-center gap-3"
+              style={{
+                paddingLeft: '20px'
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setModalScreen('select');
+                  setSelectedTypeForForm(null);
+                  setNewSubsectionTitle('');
+                  setNewSubsectionContent('');
+                  setNewSubsectionImages([]);
+                  setNewSubsectionPdf(null);
+                }}
+                className="px-3 py-1 bg-gray-200 hover:bg-gray-300 rounded text-sm font-medium"
+              >
+                ← Back
+              </button>
+              <h3 className="text-2xl font-semibold text-gray-800">
+                Add {selectedTypeForForm === 'text' ? 'Text' : selectedTypeForForm === 'images' ? 'Images' : 'PDF'} Subsection
+              </h3>
+            </div>
+            
+            {/* Form Screen Body */}
+            <div 
+              className="pr-6 py-4 overflow-y-auto"
+              style={{
+                flex: '1 1 auto',
+                maxHeight: 'calc(90vh - 140px)',
+                paddingLeft: '40px'
+              }}
+              onClick={(e) => e.stopPropagation()}
+              onFocus={(e) => e.stopPropagation()}
+            >
+              <div className="space-y-4">
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 mb-2">Title (Optional)</label>
+                  <input
+                    type="text"
+                    value={newSubsectionTitle}
+                    onChange={(e) => {
+                      e.stopPropagation();
+                      setNewSubsectionTitle(e.target.value);
+                    }}
+                    onFocus={(e) => e.stopPropagation()}
+                    onBlur={(e) => e.stopPropagation()}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    placeholder="Enter subsection title"
+                  />
+                </div>
+
+                {richEditorElement}
+
+                {newSubsectionType === 'images' && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">Images</label>
+                    <input
+                      type="file"
+                      multiple
+                      accept="image/*"
+                      onChange={(e) => {
+                        const files = Array.from(e.target.files || []);
+                        // Add new files with empty captions
+                        const newImages = files.map(file => ({ file, caption: '' }));
+                        setNewSubsectionImages(prev => [...prev, ...newImages]);
+                        // Reset the input so the same file can be selected again if needed
+                        e.target.value = '';
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {newSubsectionImages.length > 0 && (
+                      <div className="mt-4 space-y-4">
+                        <div className="text-sm font-medium text-gray-700">
+                          {newSubsectionImages.length} image(s) selected:
+                        </div>
+                        {newSubsectionImages.map((imageData, idx) => (
+                          <div key={idx} className="border border-gray-300 rounded-lg p-4 bg-gray-50">
+                            <div className="flex items-start gap-4">
+                              <div className="flex-shrink-0">
+                                <img
+                                  src={URL.createObjectURL(imageData.file)}
+                                  alt={`Preview ${idx + 1}`}
+                                  className="w-24 h-24 object-cover rounded border border-gray-300"
+                                />
+                              </div>
+                              <div className="flex-1">
+                                <div className="text-sm font-medium text-gray-700 mb-2">
+                                  {imageData.file.name}
+                                </div>
+                                <label className="block text-xs text-gray-600 mb-1">
+                                  Caption (optional):
+                                </label>
+                                <input
+                                  type="text"
+                                  value={imageData.caption || ''}
+                                  onChange={(e) => {
+                                    const updated = [...newSubsectionImages];
+                                    updated[idx] = { ...updated[idx], caption: e.target.value };
+                                    setNewSubsectionImages(updated);
+                                  }}
+                                  placeholder="Enter caption for this image..."
+                                  className="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                                />
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setNewSubsectionImages(prev => prev.filter((_, i) => i !== idx));
+                                }}
+                                className="text-red-600 hover:text-red-800 text-sm font-medium"
+                              >
+                                Remove
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {newSubsectionType === 'pdf' && (
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700 mb-2">PDF File</label>
+                    <input
+                      type="file"
+                      accept=".pdf"
+                      onChange={(e) => {
+                        const file = e.target.files?.[0] || null;
+                        setNewSubsectionPdf(file);
+                      }}
+                      className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                    />
+                    {newSubsectionPdf && (
+                      <div className="mt-2 text-sm text-gray-600">
+                        Selected: {newSubsectionPdf.name}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
-              <div className="space-x-2">
-                <button className="px-2 py-1 bg-slate-200 rounded" onClick={()=>move(i,-1)}>↑</button>
-                <button className="px-2 py-1 bg-slate-200 rounded" onClick={()=>move(i,1)}>↓</button>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <div className="mt-3">
-          <button disabled={saving} onClick={persistOrder} className="px-4 py-2 bg-blue-600 text-white rounded">
-            {saving ? "Saving…" : "Save Order"}
-          </button>
-        </div>
-      </div>
-
-      {/* Existing subsections quick actions */}
-      <div className="mb-6 border rounded p-4">
-        <h2 className="font-semibold mb-3">Subsections</h2>
-        {doc.subsections?.length ? (
-          <div className="space-y-2">
-            {doc.subsections.map((s: DocumentSubsection)=>(
-              <div key={s.id} className="border rounded p-2 flex items-center justify-between">
-                <div>
-                  <div className="font-medium">#{s.id} {s.title ?? "Untitled"}</div>
-                  <div className="text-sm text-gray-600">Position {s.position} • {s.is_published ? "Published" : "Hidden"}</div>
-                </div>
-                <div className="space-x-2">
-                  <button onClick={()=>onEditSubsection(s)} className="px-3 py-1 bg-slate-200 rounded">Rename</button>
-                  <button onClick={()=>onDeleteSubsection(s)} className="px-3 py-1 bg-red-600 text-white rounded">Delete</button>
-                </div>
-              </div>
-            ))}
-          </div>
-        ) : <p className="text-gray-600">No subsections yet.</p>}
-      </div>
-
-      {/* Add new subsection */}
-      <div className="border rounded p-4">
-        <h2 className="font-semibold mb-3">Add Subsection</h2>
-        <div className="grid gap-3">
-          <input className="border p-2 rounded" placeholder="Title (optional)" value={newTitle} onChange={e=>setNewTitle(e.target.value)} />
-          <RichEditor
-            value={newContent}
-            onChange={setNewContent}
-            onImagesSelected={(imgs)=> setNewImages(prev => [...prev, ...imgs])}
-          />
-          <div className="text-sm text-gray-600">
-            Images captured: {newImages.length}
-          </div>
-          <button disabled={saving} onClick={addNewSubsection} className="px-4 py-2 bg-green-600 text-white rounded">
-            {saving ? "Adding…" : "Add Subsection"}
-          </button>
-        </div>
+            </div>
+            
+            {/* Form Screen Footer */}
+            <div 
+              className="pr-6 py-4 border-t border-gray-200 flex gap-3"
+              style={{
+                paddingLeft: '20px'
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setShowSubsectionTypeModal(false);
+                  setPendingSectionId(null);
+                  setModalScreen('select');
+                  setSelectedTypeForForm(null);
+                  setNewSubsectionTitle('');
+                  setNewSubsectionContent('');
+                  setNewSubsectionImages([]);
+                  setNewSubsectionPdf(null);
+                }}
+                className="flex-1 px-4 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg transition-all duration-200 font-semibold hover:shadow-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveSubsectionForm}
+                disabled={saving}
+                className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all duration-200 font-semibold hover:shadow-md disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {saving ? 'Saving...' : 'Save Subsection'}
+              </button>
+            </div>
+          </>
+        )}
       </div>
     </div>
-  );
-}
+  ) : null;
 
-function labelForBlock(b: DocumentBlock) {
-  if (b.block_type !== "subsection") return b.block_type[0].toUpperCase() + b.block_type.slice(1);
-  return `Subsection`;
+  return (
+    <>
+      {/* Subsection Type Selection Modal */}
+      {typeof document !== 'undefined' && modalElement ? createPortal(modalElement, document.body) : null}
+      <div className="mx-auto flex gap-3" style={{ width: '100%', display: 'flex' }}>
+        {/* Document Editor - Left Side (50%) */}
+        <div style={{ width: '50%', flexShrink: 0 }}>
+          <PageTitle title={doc ? `Document Builder - ${doc.title}` : "Document Builder"} />
+          {/* Document Header */}
+          <div className="mb-6 pb-4 border-b">
+          <div className="flex items-center gap-3 mb-2">
+            <h1 className="text-3xl font-bold">{doc?.title || 'Document Builder'}</h1>
+            {reportId && (
+              <Link
+                to={report && report.property_id 
+                  ? `/add-report/${report.property_id}/${reportId}` 
+                  : `/add-report/${reportId}`}
+                className="px-3 py-1.5 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm font-medium whitespace-nowrap"
+                style={{ display: 'inline-block', flexShrink: 0 }}
+              >
+                Edit Report Info
+              </Link>
+            )}
+          </div>
+          <div>
+          <div style={{ marginBottom: '10px' }}>
+            <button
+              onClick={handlePrintPDF}
+              className="px-3 py-1.5 bg-primary-500 text-white rounded hover:bg-primary-600 font-medium text-sm"
+            >
+              Convert to PDF
+            </button>
+          </div>
+          </div>
+          <div className="text-sm text-gray-600">
+            Document #{doc.id} • Report #{doc.report_id} • {doc.status}
+          </div>
+          </div>
+
+          {/* Sections List */}
+          <div className="space-y-6">
+        {sections.map((section, index) => (
+          <div key={section.id} className="border rounded-lg p-4 bg-white shadow-sm">
+            {/* Section Header */}
+            <div className="flex items-center justify-between mb-4 pb-3 border-b">
+              <div className="flex items-center gap-3">
+                <h2 className="text-xl font-semibold">
+                  <span className="text-gray-500 font-normal mr-2">{index + 1}.</span>
+                  {section.title}
+                </h2>
+                {section.section_type === 'fixed' && (
+                  <span className="text-xs bg-blue-100 text-blue-800 px-2 py-1 rounded">Fixed</span>
+                )}
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => moveSection(section.id, -1)}
+                  disabled={saving || sections.indexOf(section) === 0}
+                  className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300 disabled:opacity-50"
+                  title="Move up"
+                >
+                  ↑
+                </button>
+                <button
+                  onClick={() => moveSection(section.id, 1)}
+                  disabled={saving || sections.indexOf(section) === sections.length - 1}
+                  className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300 disabled:opacity-50"
+                  title="Move down"
+                >
+                  ↓
+                </button>
+                <button
+                  onClick={() => editSection(section)}
+                  className="px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 transition-colors"
+                  disabled={saving}
+                >
+                  Edit
+                </button>
+                <button
+                  onClick={() => removeSection(section)}
+                  className="px-3 py-1 bg-red-600 text-white rounded hover:bg-red-700"
+                  disabled={saving}
+                  title="Delete section"
+                >
+                  Delete
+                </button>
+              </div>
+            </div>
+
+            {/* Subsections in Section */}
+            <div className="space-y-3 mb-4">
+              {section.subsections && section.subsections.length > 0 ? (
+                section.subsections.map((subsection, subsectionIndex) => {
+                  const isFixed = subsection.slug && ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills'].includes(subsection.slug);
+                  const sectionNumber = index + 1;
+                  const subsectionNumber = subsectionIndex + 1;
+                  const getEditLink = () => {
+                    if (!isFixed || !reportId) return null;
+                    switch (subsection.slug) {
+                      case 'summary':
+                        return `/add-summary-report/${reportId}`;
+                      case 'introduction':
+                        return `/add-introduction-report/${reportId}`;
+                      case 'abbreviations':
+                        return `/add-abbreviations-report/${reportId}`;
+                      case 'tariffs':
+                        return `/admin/energy-sources`; // Or appropriate tariffs page
+                      case 'bills':
+                        return report?.property_id ? `/properties/view/${report.property_id}/ebills` : null;
+                      default:
+                        return null;
+                    }
+                  };
+                  
+                  return (
+                    <div key={subsection.id} className={`border rounded p-3 ${isFixed ? 'bg-blue-50' : 'bg-gray-50'} relative`}>
+                      {/* Delete button in top right corner */}
+                    
+                      <div className="flex items-center justify-between mb-2 pr-16">
+                        <div className="flex items-center gap-2">
+                          <span className="font-medium">
+                            <span className="text-gray-500 font-normal mr-2">{sectionNumber}.{subsectionNumber}.</span>
+                            {(() => {
+                              const editLink = isFixed ? getEditLink() : null;
+                              return editLink ? (
+                                <Link
+                                  to={editLink}
+                                  className="text-blue-600 hover:text-blue-800 underline"
+                                >
+                                  {subsection.title || `Subsection #${subsection.id}`}
+                                </Link>
+                              ) : (
+                                subsection.title || `Subsection #${subsection.id}`
+                              );
+                            })()}
+                          </span>
+
+                          <span className="text-xs bg-gray-200 px-2 py-1 rounded">
+                            {subsection.subsection_type}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <button
+                            onClick={() => moveSubsection(subsection.id, section.id, -1)}
+                            disabled={saving || section.subsections!.indexOf(subsection) === 0}
+                          className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300 disabled:opacity-50 text-sm"
+                          title="Move up"
+                        >
+                          ↑
+                        </button>
+                        <button
+                          onClick={() => moveSubsection(subsection.id, section.id, 1)}
+                          disabled={saving || section.subsections!.indexOf(subsection) === section.subsections!.length - 1}
+                          className="px-2 py-1 bg-gray-200 rounded hover:bg-gray-300 disabled:opacity-50 text-sm"
+                            title="Move down"
+                          >
+                            ↓
+                          </button>
+                          {sections.length > 1 && (
+                            <select
+                              value={section.id}
+                              onChange={(e) => {
+                                const targetSectionId = Number(e.target.value);
+                                if (targetSectionId !== section.id) {
+                                  moveSubsectionToSection(subsection.id, section.id, targetSectionId);
+                                }
+                              }}
+                              className="text-xs px-2 py-1 border rounded"
+                              disabled={saving}
+                            >
+                              {sections.map((s) => (
+                                <option key={s.id} value={s.id}>
+                                  Move to {s.title}
+                                </option>
+                              ))}
+                            </select>
+                          )}
+                          {!isFixed && (
+                            <button
+                              onClick={() => editSubsection(subsection)}
+                              className="px-2 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm transition-colors"
+                              disabled={saving}
+                              title="Edit subsection"
+                            >
+                              Edit
+                            </button>
+                          )}
+                          {isFixed && (() => {
+                            const editLink = getEditLink();
+                            return editLink ? (
+                              <Link
+                                to={editLink}
+                                className="px-2 py-1 bg-blue-600 text-white rounded hover:bg-blue-700 text-sm"
+                              >
+                                Edit
+                              </Link>
+                            ) : null;
+                          })()}
+                                               <button
+                        onClick={() => removeSubsection(subsection)}
+                        className="px-2 py-1 bg-red-600 text-white rounded hover:bg-red-700 text-sm z-10"
+                        disabled={saving}
+                        title="Delete subsection"
+                      >
+                        ×
+                      </button>
+                        </div>
+   
+                      </div>
+                    </div>
+                  );
+                })
+              ) : (
+                <p className="text-gray-500 text-sm italic">No subsections yet</p>
+              )}
+            </div>
+
+            {/* Add Subsection to this Section */}
+            <div className="border-t pt-3">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  console.log('Button clicked for section:', section.id);
+                  handleAddSubsectionClick(section.id);
+                }}
+                className="text-sm px-3 py-1 bg-green-600 text-white rounded hover:bg-green-700 transition-colors"
+                disabled={saving}
+              >
+                + Add Subsection
+              </button>
+            </div>
+          </div>
+        ))}
+          </div>
+
+        {/* Add New Section */}
+        <div className="mt-6 border rounded-lg p-4 bg-gray-50">
+        <h3 className="font-semibold mb-3">Add New Section</h3>
+        <div className="flex gap-2">
+          <input
+            type="text"
+            placeholder="Section title"
+            value={newSectionTitle}
+            onChange={(e) => setNewSectionTitle(e.target.value)}
+            className="flex-1 border p-2 rounded"
+            onKeyPress={(e) => e.key === 'Enter' && addNewSection()}
+          />
+          <button
+            onClick={addNewSection}
+            disabled={saving || !newSectionTitle.trim()}
+            className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
+          >
+            Add Section
+          </button>
+        </div>
+        </div>
+
+          {/* Add Subsection Form (shown when newSubsectionSectionId is set) */}
+          {newSubsectionSectionId && (
+            <div className="mt-6 border rounded-lg p-4 bg-blue-50">
+              <div className="flex justify-between items-center mb-3">
+                <h3 className="font-semibold">Add Subsection to "{sections.find(s => s.id === newSubsectionSectionId)?.title}"</h3>
+                <button
+                  onClick={() => {
+                    setNewSubsectionSectionId(null);
+                    setNewSubsectionTitle('');
+                    setNewSubsectionContent('');
+                    setNewSubsectionImages([]);
+                    setNewSubsectionPdf(null);
+                  }}
+                  className="text-gray-600 hover:text-gray-800"
+                >
+                  ✕
+                </button>
+              </div>
+              <div className="space-y-3">
+                <div className="text-sm text-gray-600 mb-2">
+              Type: <strong>{newSubsectionType === 'text' ? 'Text' : newSubsectionType === 'images' ? 'Images' : 'PDF'}</strong>
+            </div>
+            <input
+              type="text"
+              placeholder="Subsection title (optional)"
+              value={newSubsectionTitle}
+              onChange={(e) => setNewSubsectionTitle(e.target.value)}
+              className="w-full border p-2 rounded"
+            />
+
+            {newSubsectionType === 'text' && (
+              <RichEditor
+                value={newSubsectionContent}
+                onChange={setNewSubsectionContent}
+                // Images in text subsections are embedded in content_html, not stored separately
+                onImagesSelected={() => {}}
+              />
+            )}
+
+            {newSubsectionType === 'images' && (
+              <div>
+                <RichEditor
+                  value=""
+                  onChange={() => {}}
+                  onImagesSelected={(base64s) => {
+                    // Convert base64 strings to File objects
+                    const files = base64s.map((base64, idx) => {
+                      // Convert base64 to blob then to File
+                      const byteString = atob(base64.split(',')[1] || base64);
+                      const mimeString = base64.split(',')[0].match(/:(.*?);/)?.[1] || 'image/png';
+                      const ab = new ArrayBuffer(byteString.length);
+                      const ia = new Uint8Array(ab);
+                      for (let i = 0; i < byteString.length; i++) {
+                        ia[i] = byteString.charCodeAt(i);
+                      }
+                      const blob = new Blob([ab], { type: mimeString });
+                      const file = new File([blob], `image-${Date.now()}-${idx}.png`, { type: mimeString });
+                      return { file, caption: '' };
+                    });
+                    setNewSubsectionImages(prev => [...prev, ...files]);
+                  }}
+                />
+                <div className="text-sm text-gray-600 mt-2">
+                  Images captured: {newSubsectionImages.length}
+                </div>
+              </div>
+            )}
+
+            {newSubsectionType === 'pdf' && (
+              <div>
+                <input
+                  type="file"
+                  accept=".pdf"
+                  onChange={(e) => setNewSubsectionPdf(e.target.files?.[0] || null)}
+                  className="w-full border p-2 rounded"
+                />
+                {newSubsectionPdf && (
+                  <div className="text-sm text-gray-600 mt-2">
+                    Selected: {newSubsectionPdf.name}
+                  </div>
+                )}
+              </div>
+            )}
+
+                <div className="flex gap-2">
+                  <button
+                    onClick={addNewSubsection}
+                    disabled={saving || (newSubsectionType === 'text' && !newSubsectionContent.trim()) || 
+                             (newSubsectionType === 'images' && newSubsectionImages.length === 0) ||
+                             (newSubsectionType === 'pdf' && !newSubsectionPdf)}
+                    className="px-4 py-2 bg-green-600 text-white rounded hover:bg-green-700 disabled:opacity-50"
+                  >
+                    {saving ? "Adding…" : "Add Subsection"}
+                  </button>
+                  <button
+                    onClick={() => {
+                      setNewSubsectionSectionId(null);
+                      setNewSubsectionTitle('');
+                      setNewSubsectionContent('');
+                      setNewSubsectionImages([]);
+                      setNewSubsectionPdf(null);
+                    }}
+                    className="px-4 py-2 bg-gray-200 rounded hover:bg-gray-300"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+        {/* Document Viewer - Right Side */}
+        <div style={{ width: '45%', flexShrink: 0, marginTop: '135px', marginLeft: '20px', display: 'flex', flexDirection: 'column' }}>
+          <div ref={viewerRef} style={{ height: '100vh', overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: '0.5rem', padding: '16px' }} id="document-viewer">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            {/* Cover Page */}
+            {report && (
+              <div style={{ 
+                textAlign: 'center',
+                pageBreakAfter: 'always',
+                breakAfter: 'page',
+                marginBottom: '200px'
+              }}>
+                {report.cover_image ? (
+                  <img 
+                    style={{ 
+                      display: 'block', 
+                      margin: 'auto' 
+                    }} 
+                    src={report.cover_image}
+                    alt="Report Logo"
+                    onError={(e) => {
+                      console.error('Image failed to load:', report.cover_image);
+                      console.error('Full URL:', report.cover_image.startsWith('http') 
+                        ? report.cover_image 
+                        : `http://localhost:8000/storage/${report.cover_image}`);
+                      // Fallback to default image on error
+                      e.currentTarget.src = "data:image/jpeg;base64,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";
+                    }}
+                  />
+                ) : (
+                  <img 
+                    style={{ 
+                      display: 'block', 
+                      width: '15%', 
+                      margin: 'auto' 
+                    }} 
+                    src="data:image/jpeg;base64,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" 
+                    alt="Default Logo" 
+                  />
+                )}
+                <h1 style={{ marginBottom: '200px', background: 'none' }}>
+                  {report.report_title || 'Report Title'}
+                </h1>
+                <h2 style={{ marginBottom: '75px', background: 'none' }}>
+                  <b style={{ display: 'block' }}>for:</b>{report.property?.property_name || 'Property Name'}
+                </h2>
+                <h2 style={{ marginBottom: '75px', background: 'none' }}>
+                  <b style={{ display: 'block' }}>owner name:</b>{report.property?.property_name || 'Owner Name'}
+                </h2>
+                <div style={{ marginBottom: '200px', background: 'none' }}>
+                  <b style={{ display: 'block' }}>Auditor name</b>{report.auditor_name || 'Auditor Name'}
+                </div>
+                <div style={{ marginBottom: '200px', background: 'none' }}>
+                  {report.created_at ? new Date(report.created_at).toLocaleDateString('en-US', { year: 'numeric', month: '2-digit', day: '2-digit' }) : new Date().toLocaleDateString()}
+                </div>
+              </div>
+            )}
+            {(() => {
+              // Calculate total subsections before current section to get correct page numbers
+              let currentPageNumber = 0;
+              return sections.map((section, sectionIndex) => {
+                return (
+                  <div key={section.id} style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                    <h1 
+                      style={{ 
+                        fontSize: '1.5rem',
+                        fontWeight: 'bold',
+                        padding: '8px 16px',
+                        borderRadius: '0.25rem',
+                        backgroundColor: '#228B22', 
+                        color: '#ffffff',
+                        margin: 0
+                      }}
+                    >
+                      {sectionIndex + 1}. {section.title}
+                    </h1>
+                    {section.subsections && section.subsections.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        {section.subsections.map((subsection, subsectionIndex) => {
+                          currentPageNumber++;
+                          return (
+                            <div key={subsection.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px', pageBreakAfter: 'always', breakAfter: 'page' }}>
+                        <h2
+                          style={{ 
+                            fontSize: '1.25rem',
+                            fontWeight: 'bold',
+                            padding: '6px 12px',
+                            borderRadius: '0.25rem',
+                            backgroundColor: '#228B22', 
+                            color: '#ffffff',
+                            margin: 0
+                          }}
+                        >
+                          {sectionIndex + 1}.{subsectionIndex + 1}. {subsection.title || `Subsection #${subsection.id}`}
+                        </h2>
+                        {subsection.slug === 'summary' && summary ? (
+                          <div dangerouslySetInnerHTML={{ __html: summary.content || summary.content_html || '' }} />
+                        ) : subsection.slug === 'introduction' && introduction ? (
+                          <div dangerouslySetInnerHTML={{ __html: introduction.content || introduction.content_html || '' }} />
+                        ) : subsection.slug === 'abbreviations' && abbreviations.length > 0 ? (
+                          <>
+                            <div style={{ marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                              Table {(() => {
+                                // Calculate table number - count tables before this one
+                                let tableNum = 1;
+                                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                  const sec = sections[sIdx];
+                                  if (sec.subsections) {
+                                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                      const ss = sec.subsections[ssIdx];
+                                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                          (ss.slug === 'bills' && bills.length > 0)) {
+                                        tableNum++;
+                                      }
+                                    }
+                                  }
+                                }
+                                return tableNum;
+                              })()}: List of abbreviations and their meanings used throughout this document
+                            </div>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                            <thead>
+                              <tr>
+                                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Abbreviation</th>
+                                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Meaning</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {abbreviations.map((abbr, idx) => (
+                                <tr key={abbr.id || abbr.abbreviation_id || idx}>
+                                  <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                    {abbr.abbreviation || abbr.abbr || abbr.abbreviation_text || ''}
+                                  </td>
+                                  <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                    {abbr.meaning || abbr.definition || abbr.meaning_text || ''}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          </>
+                        ) : subsection.slug === 'tariffs' && tariffs.length > 0 ? (
+                          <>
+                            <div style={{ marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                              Table {(() => {
+                                // Calculate table number - count tables before this one
+                                let tableNum = 1;
+                                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                  const sec = sections[sIdx];
+                                  if (sec.subsections) {
+                                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                      const ss = sec.subsections[ssIdx];
+                                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                          (ss.slug === 'bills' && bills.length > 0)) {
+                                        tableNum++;
+                                      }
+                                    }
+                                  }
+                                }
+                                return tableNum;
+                              })()}: Energy source tariffs showing unit costs per source
+                            </div>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                            <thead>
+                              <tr>
+                                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Source</th>
+                                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Unit Cost</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              {tariffs.map((tariff, idx) => (
+                                <tr key={tariff.id || idx}>
+                                  <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                    {tariff.source?.name || tariff.source_name || 'N/A'}
+                                    {tariff.source?.unit && ` (${tariff.source.unit})`}
+                                  </td>
+                                  <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                    {tariff.unit_cost ? `₪ ${tariff.unit_cost}` : ''}
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                          </>
+                        ) : subsection.slug === 'bills' && bills.length > 0 ? (
+                          <>
+                            {(() => {
+                              // Calculate totals
+                              const totalEnergy = bills.reduce((sum, bill) => {
+                                const energy = typeof bill.energy_consumption_kwh === 'number' 
+                                  ? bill.energy_consumption_kwh 
+                                  : parseFloat(bill.energy_consumption_kwh ?? '0');
+                                return sum + (Number.isFinite(energy) ? energy : 0);
+                              }, 0);
+                              
+                              const totalCost = bills.reduce((sum, bill) => {
+                                const cost = typeof bill.value === 'number' ? bill.value : parseFloat(bill.value ?? '0');
+                                return sum + (Number.isFinite(cost) ? cost : 0);
+                              }, 0);
+
+                              // Calculate table number
+                              let tableNum = 1;
+                              for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                const sec = sections[sIdx];
+                                if (sec.subsections) {
+                                  for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                    const ss = sec.subsections[ssIdx];
+                                    if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                    if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                        (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                        (ss.slug === 'bills' && bills.length > 0)) {
+                                      tableNum++;
+                                    }
+                                  }
+                                }
+                              }
+
+                              // Calculate figure number for the chart
+                              let figureNum = 1;
+                              for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                const sec = sections[sIdx];
+                                if (sec.subsections) {
+                                  for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                    const ss = sec.subsections[ssIdx];
+                                    if (sIdx === sectionIndex && ssIdx === subsectionIndex && ss.slug === 'bills') break;
+                                    // Count charts (bills with chart)
+                                    if (ss.slug === 'bills' && bills.length > 0) {
+                                      figureNum++;
+                                    }
+                                    // Count images
+                                    if (ss.subsection_type === 'images' && ss.images) {
+                                      const imgData = Array.isArray(ss.images) ? ss.images : (typeof ss.images === 'string' ? JSON.parse(ss.images || '[]') : []);
+                                      figureNum += imgData.length;
+                                    }
+                                  }
+                                }
+                              }
+
+                              // Get humanized period text
+                              const periodText = getBillsPeriodText(bills);
+
+                              return (
+                                <div style={{ marginBottom: '16px', fontSize: '14px', lineHeight: '1.6' }}>
+                                  The total annual electricity consumption is {formatEnergy(totalEnergy)} kWh/{periodText}, which is equivalent to {formatCurrency(totalCost)} NIS/{periodText}, table({tableNum}) shows the electricity consumption for the last {periodText} and illustrated in figure ({figureNum}).
+                                </div>
+                              );
+                            })()}
+                            <div style={{ marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                              Table {(() => {
+                                // Calculate table number - count tables before this one
+                                let tableNum = 1;
+                                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                  const sec = sections[sIdx];
+                                  if (sec.subsections) {
+                                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                      const ss = sec.subsections[ssIdx];
+                                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                          (ss.slug === 'bills' && bills.length > 0)) {
+                                        tableNum++;
+                                      }
+                                    }
+                                  }
+                                }
+                                return tableNum;
+                              })()}: {(() => {
+                                const periodText = getBillsPeriodText(bills);
+                                return `Energy consumption and cost for the last ${periodText}`;
+                              })()}
+                            </div>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                              <thead>
+                                <tr>
+                                  <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Month</th>
+                                  <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Energy Consumption (kWh)</th>
+                                  <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Energy cost (NIS)</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {bills.map((bill, idx) => (
+                                  <tr key={bill.id || idx}>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                      {bill.formattedDate || bill.date || ''}
+                                    </td>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                      {formatEnergy(bill.energy_consumption_kwh)}
+                                    </td>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                      {formatCurrency(bill.value)}
+                                    </td>
+                                  </tr>
+                                ))}
+                                {(() => {
+                                  const totalEnergy = bills.reduce((sum, bill) => {
+                                    const energy = typeof bill.energy_consumption_kwh === 'number' 
+                                      ? bill.energy_consumption_kwh 
+                                      : parseFloat(bill.energy_consumption_kwh ?? '0');
+                                    return sum + (Number.isFinite(energy) ? energy : 0);
+                                  }, 0);
+                                  
+                                  const totalCost = bills.reduce((sum, bill) => {
+                                    const cost = typeof bill.value === 'number' ? bill.value : parseFloat(bill.value ?? '0');
+                                    return sum + (Number.isFinite(cost) ? cost : 0);
+                                  }, 0);
+
+                                  return (
+                                    <tr>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', fontWeight: 'bold' }}>Total</td>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', fontWeight: 'bold' }}>
+                                        {formatEnergy(totalEnergy)}
+                                      </td>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', fontWeight: 'bold' }}>
+                                        {formatCurrency(totalCost)}
+                                      </td>
+                                    </tr>
+                                  );
+                                })()}
+                              </tbody>
+                            </table>
+                            {/* Line Chart for Bills */}
+                            <div style={{ marginTop: '50px', marginBottom: '10px' }}>
+                              <div ref={billsChartRef} style={{ width: '100%', height: '400px' }}>
+                                <ResponsiveContainer width="100%" height="100%">
+                                  <LineChart
+                                    data={billsChartData}
+                                    margin={{ top: 30, right: 20, left: 80, bottom: 40 }}
+                                  >
+                                    <CartesianGrid strokeDasharray="3 3" stroke="#e0e0e0" />
+                                    <XAxis 
+                                      dataKey="month" 
+                                      angle={-45}
+                                      textAnchor="end"
+                                      height={120}
+                                      tick={{ fontSize: 11 }}
+                                      interval={0}
+                                    />
+                                    <YAxis 
+                                      label={{ value: 'Energy Consumption (kWh)', angle: -90, position: 'insideLeft', style: { fontSize: '12px' } }}
+                                      tick={{ fontSize: 11 }}
+                                    />
+                                    <Tooltip 
+                                      formatter={(value: number) => {
+                                        return [`${value.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} kWh`, 'Energy Consumption'];
+                                      }}
+                                      contentStyle={{ backgroundColor: '#f5f5f5', border: '1px solid #ccc', borderRadius: '4px' }}
+                                    />
+                                    <Line type="monotone" dataKey="energyConsumption" stroke="#228B22" strokeWidth={2} dot={{ fill: '#228B22', r: 4 }} />
+                                  </LineChart>
+                                </ResponsiveContainer>
+                              </div>
+                              {/* Figure caption */}
+                              <div style={{ textAlign: 'center', marginTop: '4px', marginBottom: '0px', fontSize: '14px', fontWeight: 'bold' }}>
+                                {(() => {
+                                  // Calculate figure number by counting figures before this one
+                                  let figureNum = 1;
+                                  for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                    const sec = sections[sIdx];
+                                    if (sec.subsections) {
+                                      for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                        const ss = sec.subsections[ssIdx];
+                                        if (sIdx === sectionIndex && ssIdx === subsectionIndex && ss.slug === 'bills') break;
+                                        // Count charts (bills with chart)
+                                        if (ss.slug === 'bills' && bills.length > 0) {
+                                          figureNum++;
+                                        }
+                                        // Count images
+                                        if (ss.subsection_type === 'images' && ss.images) {
+                                          const imgData = Array.isArray(ss.images) ? ss.images : (typeof ss.images === 'string' ? JSON.parse(ss.images || '[]') : []);
+                                          figureNum += imgData.length;
+                                        }
+                                      }
+                                    }
+                                  }
+                                  const periodText = getBillsPeriodText(bills);
+                                  const caption = `Energy consumption and cost for the last ${periodText}`;
+                                  return `Figure ${figureNum}: ${caption}`;
+                                })()}
+                              </div>
+                              {/* Bills Analysis */}
+                              {billsAnalysis && (
+                                <div style={{ marginTop: '16px', marginBottom: '0px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
+                                  {billsAnalysis}
+                                </div>
+                              )}
+                            </div>
+                          </>
+                        ) : subsection.slug === 'electricity_balance' && electricityBalance.length > 0 ? (
+                          <>
+                            {/* Introductory text */}
+                            <div style={{ marginBottom: '16px', fontSize: '14px', lineHeight: '1.6' }}>
+                              {(() => {
+                                // Calculate table number for reference
+                                let tableNum = 1;
+                                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                  const sec = sections[sIdx];
+                                  if (sec.subsections) {
+                                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                      const ss = sec.subsections[ssIdx];
+                                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                          (ss.slug === 'bills' && bills.length > 0) ||
+                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0)) {
+                                        tableNum++;
+                                      }
+                                    }
+                                  }
+                                }
+                                // Add 1 for the current table
+                                tableNum++;
+                                return `Energy balance is used to know where energy is being used; table (${tableNum}) shows all the systems and equipment that consumed electricity and its percentage from the total of electricity consumption and illustrated in the figures below.`;
+                              })()}
+                            </div>
+
+                            {/* Table */}
+                            <div style={{ marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                              Table {(() => {
+                                // Calculate table number - count tables before this one
+                                let tableNum = 1;
+                                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                  const sec = sections[sIdx];
+                                  if (sec.subsections) {
+                                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                      const ss = sec.subsections[ssIdx];
+                                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                          (ss.slug === 'bills' && bills.length > 0) ||
+                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0)) {
+                                        tableNum++;
+                                      }
+                                    }
+                                  }
+                                }
+                                return tableNum;
+                              })()}: Percentage of Energy Consumption in Different Systems Consumption
+                            </div>
+                            <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                              <thead>
+                                <tr>
+                                  <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Load Type</th>
+                                  <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Total Consumption (kWh)</th>
+                                  <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Percentage (%)</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {electricityBalance.filter(row => row.load_type !== 'Total').map((row, idx) => (
+                                  <tr key={idx}>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000' }}>
+                                      {row.load_type}
+                                    </td>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', textAlign: 'right' }}>
+                                      {row.total_consumption_kwh.toLocaleString(undefined, {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })}
+                                    </td>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', textAlign: 'right' }}>
+                                      {row.percentage}%
+                                    </td>
+                                  </tr>
+                                ))}
+                                {electricityBalance.filter(row => row.load_type === 'Total').map((row, idx) => (
+                                  <tr key={`total-${idx}`}>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', fontWeight: 'bold' }}>
+                                      {row.load_type}
+                                    </td>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', textAlign: 'right', fontWeight: 'bold' }}>
+                                      {row.total_consumption_kwh.toLocaleString(undefined, {
+                                        minimumFractionDigits: 2,
+                                        maximumFractionDigits: 2,
+                                      })}
+                                    </td>
+                                    <td style={{ padding: '8px 12px', border: '1px solid #000000', color: '#000000', textAlign: 'right', fontWeight: 'bold' }}>
+                                      {row.percentage}%
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+
+                            {/* Pie Chart */}
+                            <div style={{ marginTop: '50px', marginBottom: '10px' }}>
+                              <div ref={electricityBalanceChartRef} style={{ width: '100%', height: '400px' }}>
+                                <ResponsiveContainer width="100%" height="100%">
+                                  <PieChart>
+                                    <Pie
+                                      data={electricityBalance.filter(row => row.load_type !== 'Total')}
+                                      dataKey="percentage"
+                                      nameKey="load_type"
+                                      cx="50%"
+                                      cy="50%"
+                                      outerRadius={120}
+                                      label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                                    >
+                                      {electricityBalance.filter(row => row.load_type !== 'Total').map((entry, index) => {
+                                        const colors = ['#228B22', '#32CD32', '#90EE90', '#98FB98', '#ADFF2F', '#7CFC00'];
+                                        return <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />;
+                                      })}
+                                    </Pie>
+                                    <Tooltip formatter={(value: number) => `${value}%`} />
+                                  </PieChart>
+                                </ResponsiveContainer>
+                              </div>
+                              {/* Figure caption */}
+                              <div style={{ textAlign: 'center', marginTop: '4px', marginBottom: '0px', fontSize: '14px', fontWeight: 'bold' }}>
+                                {(() => {
+                                  // Calculate figure number by counting figures before this one
+                                  let figureNum = 1;
+                                  for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                    const sec = sections[sIdx];
+                                    if (sec.subsections) {
+                                      for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                        const ss = sec.subsections[ssIdx];
+                                        if (sIdx === sectionIndex && ssIdx === subsectionIndex && ss.slug === 'electricity_balance') break;
+                                        // Count charts (bills with chart)
+                                        if (ss.slug === 'bills' && bills.length > 0) {
+                                          figureNum++;
+                                        }
+                                        // Count electricity balance charts (pie + sankey)
+                                        if (ss.slug === 'electricity_balance' && electricityBalance.length > 0) {
+                                          figureNum += 2; // Both pie and sankey
+                                        }
+                                        // Count images
+                                        if (ss.subsection_type === 'images' && ss.images) {
+                                          const imgData = Array.isArray(ss.images) ? ss.images : (typeof ss.images === 'string' ? JSON.parse(ss.images || '[]') : []);
+                                          figureNum += imgData.length;
+                                        }
+                                      }
+                                    }
+                                  }
+                                  return `Figure ${figureNum}: Electricity Balance`;
+                                })()}
+                              </div>
+                            </div>
+
+                            {/* Sankey Chart */}
+                            {(() => {
+                              // Prepare Sankey data
+                              const balanceRows = electricityBalance.filter(row => row.load_type !== 'Total');
+                              const totalRow = electricityBalance.find(row => row.load_type === 'Total');
+                              const formatPercentage = (value?: number | null) => {
+                                if (value === null || typeof value === 'undefined' || Number.isNaN(value)) {
+                                  return '0%';
+                                }
+                                const rounded = Math.round(value * 100) / 100;
+                                return `${rounded}%`;
+                              };
+
+                              // Create nodes: source (Total) + targets (each load type)
+                              const nodes = [
+                                { label: `Total Energy Consumption (${formatPercentage(totalRow?.percentage ?? 100)})` },
+                                ...balanceRows.map(row => ({ label: `${row.load_type} (${formatPercentage(row.percentage)})` }))
+                              ];
+
+                              // Create links: from source (index 0) to each target
+                              const links = balanceRows.map((row, index) => ({
+                                source: 0,
+                                target: index + 1,
+                                value: row.percentage,
+                                label: `${row.load_type}: ${formatPercentage(row.percentage)}`
+                              }));
+
+                              const sankeyData: any = {
+                                type: 'sankey',
+                                node: {
+                                  pad: 15,
+                                  thickness: 20,
+                                  line: {
+                                    color: 'black',
+                                    width: 0.5
+                                  },
+                                  label: nodes.map(n => n.label),
+                                  color: ['#228B22', ...balanceRows.map((_, i) => {
+                                    const colors = ['#32CD32', '#90EE90', '#98FB98', '#ADFF2F', '#7CFC00', '#228B22'];
+                                    return colors[i % colors.length];
+                                  })]
+                                },
+                                link: {
+                                  source: links.map(l => l.source),
+                                  target: links.map(l => l.target),
+                                  value: links.map(l => l.value),
+                                  label: links.map(l => l.label),
+                                  color: links.map(() => 'rgba(34, 139, 34, 0.4)')
+                                }
+                              };
+
+                              return (
+                                <div style={{ marginTop: '50px', marginBottom: '10px' }}>
+                                  <div ref={electricityBalanceSankeyRef} style={{ width: '100%', height: '400px' }}>
+                                    <Plot
+                                      data={[sankeyData]}
+                                      layout={{
+                                        font: { size: 12 },
+                                        height: 400,
+                                        margin: { l: 0, r: 0, t: 0, b: 0 }
+                                      }}
+                                      config={{ displayModeBar: false }}
+                                      style={{ width: '100%', height: '100%' }}
+                                    />
+                                  </div>
+                                  {/* Figure caption */}
+                                  <div style={{ textAlign: 'center', marginTop: '4px', marginBottom: '0px', fontSize: '14px', fontWeight: 'bold' }}>
+                                    {(() => {
+                                      // Calculate figure number by counting figures before this one
+                                      let figureNum = 1;
+                                      for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                        const sec = sections[sIdx];
+                                        if (sec.subsections) {
+                                          for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                            const ss = sec.subsections[ssIdx];
+                                            if (sIdx === sectionIndex && ssIdx === subsectionIndex && ss.slug === 'electricity_balance') break;
+                                            // Count charts (bills with chart)
+                                            if (ss.slug === 'bills' && bills.length > 0) {
+                                              figureNum++;
+                                            }
+                                            // Count electricity balance pie chart
+                                            if (ss.slug === 'electricity_balance' && electricityBalance.length > 0) {
+                                              figureNum++; // Pie chart
+                                            }
+                                            // Count images
+                                            if (ss.subsection_type === 'images' && ss.images) {
+                                              const imgData = Array.isArray(ss.images) ? ss.images : (typeof ss.images === 'string' ? JSON.parse(ss.images || '[]') : []);
+                                              figureNum += imgData.length;
+                                            }
+                                          }
+                                        }
+                                      }
+                                      // Add 1 for the pie chart that comes before this
+                                      figureNum++;
+                                      return `Figure ${figureNum}: Load Type Usage Percentage`;
+                                    })()}
+                                  </div>
+                                </div>
+                              );
+                            })()}
+
+                            {/* Analysis text */}
+                            {electricityBalanceAnalysis && (
+                              <div style={{ marginTop: '16px', marginBottom: '0px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
+                                {electricityBalanceAnalysis}
+                              </div>
+                            )}
+                          </>
+                        ) : subsection.subsection_type === 'images' ? (
+                          (() => {
+                            console.log('Rendering images subsection:', subsection.id, 'Type:', subsection.subsection_type, 'Images field:', subsection.images, 'Full subsection:', subsection);
+                            // Handle images - could be array of objects {base64, caption} or {path, caption}, or strings, JSON string, or null
+                            let imageData: Array<{ path?: string; base64?: string; caption?: string }> = [];
+                            if (Array.isArray(subsection.images)) {
+                              // Check if it's an array of objects with base64/path/caption or just strings
+                              imageData = subsection.images.map((img: any) => {
+                                if (typeof img === 'string') {
+                                  // If it's a base64 string, use it directly
+                                  if (img.startsWith('data:image/')) {
+                                    return { base64: img };
+                                  }
+                                  return { path: img };
+                                } else if (img && typeof img === 'object') {
+                                  // Support both base64 and path for backward compatibility
+                                  return { 
+                                    base64: img.base64, 
+                                    path: img.path, 
+                                    caption: img.caption 
+                                  };
+                                } else {
+                                  return { path: String(img) };
+                                }
+                              });
+                              console.log('Images is array:', imageData);
+                            } else if (typeof subsection.images === 'string') {
+                              const imagesString: string = subsection.images; // Store in variable to preserve type
+                              try {
+                                const parsed = JSON.parse(imagesString);
+                                if (Array.isArray(parsed)) {
+                                  imageData = parsed.map((img: any) => {
+                                    if (typeof img === 'string') {
+                                      if (img.startsWith('data:image/')) {
+                                        return { base64: img };
+                                      }
+                                      return { path: img };
+                                    } else if (img && typeof img === 'object') {
+                                      return { 
+                                        base64: img.base64, 
+                                        path: img.path, 
+                                        caption: img.caption 
+                                      };
+                                    } else {
+                                      return { path: String(img) };
+                                    }
+                                  });
+                                } else {
+                                  if (imagesString.startsWith('data:image/')) {
+                                    imageData = [{ base64: imagesString }];
+                                  } else {
+                                    imageData = [{ path: imagesString }];
+                                  }
+                                }
+                                console.log('Images parsed from JSON:', imageData);
+                              } catch {
+                                // If not JSON, treat as single image URL or base64
+                                if (imagesString.startsWith('data:image/')) {
+                                  imageData = [{ base64: imagesString }];
+                                } else {
+                                  imageData = [{ path: imagesString }];
+                                }
+                                console.log('Images is single string:', imageData);
+                              }
+                            } else if (subsection.images) {
+                              imageData = [{ path: String(subsection.images) }];
+                              console.log('Images converted to string array:', imageData);
+                            } else {
+                              console.log('No images found in subsection');
+                            }
+                            
+                            console.log('Final imageData:', imageData);
+                            
+                            if (imageData.length === 0) {
+                              return <div style={{ padding: '16px', border: '1px solid red', backgroundColor: '#ffe6e6' }}>No images available for this subsection. (Debug: subsection_type={String(subsection.subsection_type)}, images={JSON.stringify(subsection.images)}, slug={subsection.slug})</div>;
+                            }
+                            
+                            // Construct full URLs for images - use same logic as loadImageAsDataUrl
+                            const baseUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
+                            return (
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                {imageData.map((imageItem, idx) => {
+                                  // Use base64 if available, otherwise use path
+                                  const imageUrl = imageItem.base64 || imageItem.path || '';
+                                  // Backend now returns full URLs, but handle both cases for backward compatibility
+                                  let fullUrl = imageUrl;
+                                  // If it's base64, use it directly
+                                  if (!imageUrl.startsWith('data:') && !/^https?:\/\//i.test(imageUrl)) {
+                                    // If it already starts with storage/, use it as-is
+                                    if (imageUrl.startsWith('storage/') || imageUrl.startsWith('/storage/')) {
+                                      fullUrl = imageUrl.startsWith('/') ? imageUrl : `/${imageUrl}`;
+                                    } else {
+                                      // Prepend storage/ to paths like documents/images/...
+                                      // Remove leading slash if present, then prepend storage/
+                                      fullUrl = `storage/${imageUrl.replace(/^\//, '')}`;
+                                    }
+                                    fullUrl = `${baseUrl.replace(/\/$/, '')}${fullUrl.startsWith('/') ? '' : '/'}${fullUrl.replace(/^\//, '')}`;
+                                  }
+                                  // If it's already a full URL (from backend) or base64, use it directly
+                                  
+                                  console.log('Rendering image:', idx, 'Original URL:', imageUrl, 'Full URL:', fullUrl, 'Caption:', imageItem.caption, 'Is base64:', !!imageItem.base64);
+                                  
+                                  return (
+                                    <div key={idx} style={{ marginBottom: '16px', position: 'relative' }}>
+                                      <img
+                                        src={fullUrl}
+                                        alt={imageItem.caption || `Subsection content ${idx + 1}`}
+                                        style={{
+                                          maxWidth: '100%',
+                                          height: 'auto',
+                                          display: 'block',
+                                          margin: '0 auto',
+                                          border: '2px solid #228B22',
+                                          padding: '8px'
+                                        }}
+                                        onError={(e) => {
+                                          console.error('Image failed to load:', fullUrl);
+                                          console.error('Original imageUrl:', imageUrl);
+                                          // Show error message
+                                          const imgElement = e.currentTarget;
+                                          const parent = imgElement.parentElement;
+                                          if (parent && !parent.querySelector('.image-error')) {
+                                            const errorDiv = document.createElement('div');
+                                            errorDiv.className = 'image-error';
+                                            errorDiv.textContent = `Image not found: ${imageUrl}`;
+                                            errorDiv.style.cssText = 'padding: 16px; border: 1px solid red; background-color: #ffe6e6; color: red; margin: 8px 0; text-align: center;';
+                                            parent.appendChild(errorDiv);
+                                            imgElement.style.display = 'none';
+                                          }
+                                        }}
+                                        onLoad={() => {
+                                          console.log('Image loaded successfully:', fullUrl);
+                                        }}
+                                      />
+                                      {(() => {
+                                        // Calculate figure number by counting figures before this one
+                                        let figureNum = 1;
+                                        for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                          const sec = sections[sIdx];
+                                          if (sec.subsections) {
+                                            for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                              const ss = sec.subsections[ssIdx];
+                                              // Count charts (bills with chart)
+                                              if (ss.slug === 'bills' && bills.length > 0) {
+                                                figureNum++;
+                                              }
+                                              // Count images
+                                              if (ss.subsection_type === 'images' && ss.images) {
+                                                const imgData = Array.isArray(ss.images) ? ss.images : (typeof ss.images === 'string' ? JSON.parse(ss.images || '[]') : []);
+                                                if (sIdx === sectionIndex && ssIdx === subsectionIndex) {
+                                                  // We're in the current subsection, count only images before current one
+                                                  const currentIdx = imageData.findIndex(img => img.path === imageItem.path);
+                                                  figureNum += currentIdx;
+                                                } else {
+                                                  figureNum += imgData.length;
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                        const caption = imageItem.caption || 'Image';
+                                        return (
+                                          <div style={{
+                                            textAlign: 'center',
+                                            marginTop: '8px',
+                                            fontWeight: 'bold',
+                                            color: '#666',
+                                            fontSize: '14px'
+                                          }}>
+                                            Figure {figureNum}: {caption}
+                                          </div>
+                                        );
+                                      })()}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            );
+                          })()
+                        ) : subsection.content_html ? (
+                          <div dangerouslySetInnerHTML={{ __html: subsection.content_html }} />
+                        ) : (
+                          <div>No content available</div>
+                        )}
+                              <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '1rem', fontWeight: 'bold' }}>
+                                {currentPageNumber}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                );
+              });
+            })()}
+            </div>
+          </div>
+        </div>
+      </div>
+    </>
+  );
 }

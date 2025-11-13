@@ -12,6 +12,7 @@ interface Property {
 interface EbillRow {
   date: string;
   value: string;
+  energy_consumption_kwh: string;
 }
 
 interface ValidationErrors {
@@ -31,7 +32,7 @@ const BulkEbillForm: React.FC = () => {
 
   const [formData, setFormData] = useState({
     property_id: "",
-    ebills: [{ date: getCurrentMonth(), value: "" }] as EbillRow[],
+    ebills: [{ date: getCurrentMonth(), value: "", energy_consumption_kwh: "" }] as EbillRow[],
   });
 
   const token =
@@ -60,7 +61,7 @@ const BulkEbillForm: React.FC = () => {
   const addRow = () => {
     setFormData({
       ...formData,
-      ebills: [...formData.ebills, { date: getCurrentMonth(), value: "" }],
+      ebills: [...formData.ebills, { date: getCurrentMonth(), value: "", energy_consumption_kwh: "" }],
     });
   };
 
@@ -95,11 +96,18 @@ const BulkEbillForm: React.FC = () => {
       }
 
       if (!ebill.value) {
-        ebillErrors.push(`Row ${index + 1}: Value is required`);
+        ebillErrors.push(`Row ${index + 1}: Cost is required`);
       } else {
         const numValue = parseFloat(ebill.value);
         if (isNaN(numValue) || numValue < 0) {
-          ebillErrors.push(`Row ${index + 1}: Value must be a number >= 0`);
+          ebillErrors.push(`Row ${index + 1}: Cost must be a number >= 0`);
+        }
+      }
+
+      if (ebill.energy_consumption_kwh) {
+        const numEnergy = parseFloat(ebill.energy_consumption_kwh);
+        if (isNaN(numEnergy) || numEnergy < 0) {
+          ebillErrors.push(`Row ${index + 1}: Energy consumption must be a number >= 0`);
         }
       }
     });
@@ -128,6 +136,7 @@ const BulkEbillForm: React.FC = () => {
         ebills: formData.ebills.map((ebill) => ({
           date: ebill.date,
           value: parseFloat(ebill.value),
+          energy_consumption_kwh: ebill.energy_consumption_kwh ? parseFloat(ebill.energy_consumption_kwh) : null,
         })),
       };
 
@@ -157,6 +166,9 @@ const BulkEbillForm: React.FC = () => {
     } catch (error: any) {
       console.error("Error creating ebills:", error);
       showNotification(error?.message ?? "Failed to create ebills", 'error');
+      setSubmitting(false);
+      return;
+    } finally {
       setSubmitting(false);
     }
   };
@@ -216,7 +228,8 @@ const BulkEbillForm: React.FC = () => {
             <thead>
               <tr style={{ backgroundColor: "#f5f5f5" }}>
                 <th style={{ padding: "10px", textAlign: "left" }}>Date (YYYY-MM)</th>
-                <th style={{ padding: "10px", textAlign: "left" }}>Value</th>
+                <th style={{ padding: "10px", textAlign: "left" }}>Cost (₪)</th>
+                <th style={{ padding: "10px", textAlign: "left" }}>Energy Consumption (kWh)</th>
                 <th style={{ padding: "10px", textAlign: "center" }}>Actions</th>
               </tr>
             </thead>
@@ -243,6 +256,17 @@ const BulkEbillForm: React.FC = () => {
                       value={ebill.value}
                       onChange={(e) => updateRow(index, "value", e.target.value)}
                       placeholder="1500.50"
+                      style={{ width: "100%", padding: "5px" }}
+                    />
+                  </td>
+                  <td style={{ padding: "10px" }}>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      value={ebill.energy_consumption_kwh}
+                      onChange={(e) => updateRow(index, "energy_consumption_kwh", e.target.value)}
+                      placeholder="450.75"
                       style={{ width: "100%", padding: "5px" }}
                     />
                   </td>

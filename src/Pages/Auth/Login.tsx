@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../../contexts/AuthContext";
 import "../Forms/forms.css";
+import PageTitle from "../../Components/PageTitle";
 
 const Login: React.FC = () => {
   const navigate = useNavigate();
@@ -34,6 +35,7 @@ const Login: React.FC = () => {
       minHeight: "100vh",
       backgroundColor: "#f5f5f5"
     }}>
+      <PageTitle title="Login" />
       <div style={{
         backgroundColor: "white",
         padding: "40px",

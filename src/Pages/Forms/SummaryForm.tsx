@@ -152,12 +152,11 @@ Walk-through and data collections wereas performed to count the area of the buil
           <button 
             type="button"
             onClick={()=>{navigate(`/add-abbreviations-report/${reportId}`)}} 
-            style={{background:'rgba(100, 100,255,255)'}} 
-            className="bg-red-700 p-2 text-white rounded"
+            className="bg-red-600 hover:bg-red-700 p-2 text-white rounded transition-colors"
           >
             Previous Step
           </button>
-          <button type="submit" className="p-2 bg-blue-500 text-white rounded">
+          <button type="submit" className="p-2 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors">
             Save & Next Step
           </button>
         </div>

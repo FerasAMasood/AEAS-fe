@@ -9,6 +9,7 @@ interface Ebill {
   property_id: number;
   date: string;
   value: number;
+  energy_consumption_kwh: number;
   created_at: string;
   updated_at: string;
   property?: {
@@ -82,7 +83,14 @@ const EbillsList: React.FC = () => {
           return a.date.localeCompare(b.date);
         }
       });
-      setEbills(sorted);
+      const normalized = sorted.map((item: any) => ({
+        ...item,
+        value: typeof item.value === 'number' ? item.value : parseFloat(item.value ?? '0'),
+        energy_consumption_kwh: typeof item.energy_consumption_kwh === 'number'
+          ? item.energy_consumption_kwh
+          : parseFloat(item.energy_consumption_kwh ?? '0'),
+      }));
+      setEbills(normalized);
     } catch (err: any) {
       setError(err?.message ?? "Failed to load ebills");
     } finally {
@@ -174,7 +182,8 @@ const EbillsList: React.FC = () => {
             <tr style={{ backgroundColor: "#f5f5f5" }}>
               <th style={{ padding: "10px", textAlign: "left" }}>Date</th>
               <th style={{ padding: "10px", textAlign: "left" }}>Property</th>
-              <th style={{ padding: "10px", textAlign: "right" }}>Value</th>
+              <th style={{ padding: "10px", textAlign: "right" }}>Energy Consumption (kWh)</th>
+              <th style={{ padding: "10px", textAlign: "right" }}>Cost (₪)</th>
               <th style={{ padding: "10px", textAlign: "center" }}>Actions</th>
             </tr>
           </thead>
@@ -183,6 +192,9 @@ const EbillsList: React.FC = () => {
               <tr key={ebill.id}>
                 <td style={{ padding: "10px" }}>{formatEbillDateShort(ebill.date)}</td>
                 <td style={{ padding: "10px" }}>{ebill.property?.property_name || `Property #${ebill.property_id}`}</td>
+                <td style={{ padding: "10px", textAlign: "right" }}>{
+                  ebill.energy_consumption_kwh.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+                }</td>
                 <td style={{ padding: "10px", textAlign: "right" }}>{formatCurrency(ebill.value)}</td>
                 <td style={{ padding: "10px", textAlign: "center" }}>
                   <button

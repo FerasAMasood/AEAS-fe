@@ -1,3 +1,54 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  /* Custom red-600 background class */
+  .bg-red-600 {
+    background-color: #dc2626;
+  }
+  
+  /* Custom red-600 text class */
+  .text-red-600 {
+    color: #dc2626;
+  }
+  
+  /* Custom red-600 border class */
+  .border-red-600 {
+    border-color: #dc2626;
+  }
+  
+  /* Hover state for red-700 */
+  .hover\:bg-red-700:hover {
+    background-color: #b91c1c;
+  }
+  
+  /* Custom button with red-600 background */
+  .btn-red {
+    @apply bg-red-600 text-white px-4 py-2 rounded font-medium;
+    transition: background-color 0.2s;
+  }
+  
+  .btn-red:hover {
+    @apply bg-red-700;
+  }
+  
+  /* Fluid container - full width with padding */
+  .container-fluid {
+    width: 100%;
+    margin-left: auto;
+    margin-right: auto;
+    padding-left: 1rem;
+    padding-right: 1rem;
+  }
+  
+  /* Make default container fluid (override Tailwind's max-width) */
+  .container {
+    max-width: 100% !important;
+    width: 100%;
+  }
+}
+
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen',

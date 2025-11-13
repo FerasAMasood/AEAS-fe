@@ -3,6 +3,7 @@ import { useParams, useNavigate } from "react-router-dom";
 import { formatEbillDateShort, formatCurrency } from "../../utils/ebillUtils";
 import { getAuthHeaders } from "../../utils/auth";
 import { useNotification } from "../../contexts/NotificationContext";
+import { api } from "../../api";
 import "./view-page.css";
 
 interface Ebill {
@@ -10,6 +11,7 @@ interface Ebill {
   property_id: number;
   date: string;
   value: number;
+  energy_consumption_kwh: number;
   created_at: string;
   updated_at: string;
 }
@@ -31,10 +33,18 @@ const PropertyEbillsView: React.FC = () => {
   const [editingEbill, setEditingEbill] = useState<Ebill | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [formErrors, setFormErrors] = useState<{ [key: string]: string[] }>({});
+  const [analysis, setAnalysis] = useState<string | null>(null);
+  const [newAnalysis, setNewAnalysis] = useState<string | null>(null);
+  const [analyzing, setAnalyzing] = useState(false);
+  const [storing, setStoring] = useState(false);
+  const [editingAnalysis, setEditingAnalysis] = useState<string>("");
+  const [isAnalysisFocused, setIsAnalysisFocused] = useState(false);
+  const [savingAnalysis, setSavingAnalysis] = useState(false);
 
   const [formData, setFormData] = useState({
     date: "",
     value: "",
+    energy_consumption_kwh: "",
   });
 
   useEffect(() => {
@@ -49,6 +59,7 @@ const PropertyEbillsView: React.FC = () => {
       .then((data) => {
         setProperty(data);
         loadEbills();
+        loadAnalysis();
       })
       .catch((err) => {
         console.error("Error loading property:", err);
@@ -75,7 +86,14 @@ const PropertyEbillsView: React.FC = () => {
       const data = await response.json();
       // Sort by date (newest first)
       const sorted = [...data].sort((a: Ebill, b: Ebill) => b.date.localeCompare(a.date));
-      setEbills(sorted);
+      const normalized = sorted.map((item: any) => ({
+        ...item,
+        value: typeof item.value === 'number' ? item.value : parseFloat(item.value ?? '0'),
+        energy_consumption_kwh: typeof item.energy_consumption_kwh === 'number'
+          ? item.energy_consumption_kwh
+          : parseFloat(item.energy_consumption_kwh ?? '0'),
+      }));
+      setEbills(normalized);
     } catch (err: any) {
       setError(err?.message ?? "Failed to load ebills");
     } finally {
@@ -83,10 +101,103 @@ const PropertyEbillsView: React.FC = () => {
     }
   };
 
+  const loadAnalysis = async () => {
+    if (!id) return;
+
+    try {
+      const response = await api.get(`/bills-analysis/${id}`);
+      const analysisText = response.data.analysis || "";
+      setAnalysis(analysisText);
+      setEditingAnalysis(analysisText);
+    } catch (err: any) {
+      console.error("Error loading analysis:", err);
+      setAnalysis(null);
+      setEditingAnalysis("");
+    }
+  };
+
+  const handleAnalysisChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
+    setEditingAnalysis(e.target.value);
+  };
+
+  const handleAnalysisBlur = () => {
+    setIsAnalysisFocused(false);
+  };
+
+  const handleSaveAnalysis = async () => {
+    if (!id || !analysis || analysis.trim() === "") return;
+    
+    setSavingAnalysis(true);
+    try {
+      await api.post(`/bills-analysis/store`, {
+        property_id: parseInt(id),
+        analysis: editingAnalysis,
+      });
+      setAnalysis(editingAnalysis);
+      showNotification("Analysis updated successfully!", 'success');
+    } catch (err: any) {
+      showNotification(err?.message ?? "Failed to save analysis", 'error');
+      // Revert to original on error
+      setEditingAnalysis(analysis);
+    } finally {
+      setSavingAnalysis(false);
+    }
+  };
+
+  const handleDiscardAnalysis = () => {
+    if (analysis) {
+      setEditingAnalysis(analysis);
+    }
+  };
+
+  const handleRefreshAnalysis = async () => {
+    if (!id) return;
+
+    setAnalyzing(true);
+    setNewAnalysis(null);
+    try {
+      const response = await api.post(`/bills-analysis/analyze`, {
+        property_id: parseInt(id),
+      });
+
+      setNewAnalysis(response.data.analysis);
+    } catch (err: any) {
+      const errorMessage = err.response?.data?.error || err.message || "Failed to generate analysis";
+      showNotification(errorMessage, 'error');
+    } finally {
+      setAnalyzing(false);
+    }
+  };
+
+  const handleConfirmAnalysis = async () => {
+    if (!id || !newAnalysis) return;
+
+    setStoring(true);
+    try {
+      await api.post(`/bills-analysis/store`, {
+        property_id: parseInt(id),
+        analysis: newAnalysis,
+      });
+
+      setAnalysis(newAnalysis);
+      setEditingAnalysis(newAnalysis);
+      setNewAnalysis(null);
+      showNotification("Analysis updated successfully!", 'success');
+    } catch (err: any) {
+      showNotification(err?.message ?? "Failed to store analysis", 'error');
+    } finally {
+      setStoring(false);
+    }
+  };
+
+  const handleDiscardNewAnalysis = () => {
+    setNewAnalysis(null);
+  };
+
   const handleAddClick = () => {
     setShowAddForm(true);
     setEditingEbill(null);
-    setFormData({ date: "", value: "" });
+    setFormData({ date: "", value: "", energy_consumption_kwh: "" });
     setFormErrors({});
   };
 
@@ -96,6 +207,7 @@ const PropertyEbillsView: React.FC = () => {
     setFormData({
       date: ebill.date,
       value: ebill.value.toString(),
+      energy_consumption_kwh: ebill.energy_consumption_kwh.toString(),
     });
     setFormErrors({});
   };
@@ -103,7 +215,7 @@ const PropertyEbillsView: React.FC = () => {
   const handleCancel = () => {
     setShowAddForm(false);
     setEditingEbill(null);
-    setFormData({ date: "", value: "" });
+    setFormData({ date: "", value: "", energy_consumption_kwh: "" });
     setFormErrors({});
   };
 
@@ -122,6 +234,15 @@ const PropertyEbillsView: React.FC = () => {
       const numValue = parseFloat(formData.value);
       if (isNaN(numValue) || numValue < 0) {
         errors.value = ["Value must be a number greater than or equal to 0"];
+      }
+    }
+
+    if (!formData.energy_consumption_kwh) {
+      errors.energy_consumption_kwh = ["Energy consumption is required"];
+    } else {
+      const numEnergy = parseFloat(formData.energy_consumption_kwh);
+      if (isNaN(numEnergy) || numEnergy < 0) {
+        errors.energy_consumption_kwh = ["Energy consumption must be a number greater than or equal to 0"];
       }
     }
 
@@ -152,6 +273,7 @@ const PropertyEbillsView: React.FC = () => {
           property_id: parseInt(id),
           date: formData.date,
           value: parseFloat(formData.value),
+          energy_consumption_kwh: parseFloat(formData.energy_consumption_kwh),
         }),
       });
 
@@ -170,9 +292,13 @@ const PropertyEbillsView: React.FC = () => {
       showNotification(`Ebill ${editingEbill ? "updated" : "created"} successfully!`, 'success');
       handleCancel();
       loadEbills();
+      loadAnalysis(); // Reload analysis after bill change
     } catch (error: any) {
       console.error(`Error ${editingEbill ? "updating" : "creating"} ebill:`, error);
       showNotification(error?.message ?? `Failed to ${editingEbill ? "update" : "create"} ebill`, 'error');
+      setSubmitting(false);
+      return;
+    } finally {
       setSubmitting(false);
     }
   };
@@ -194,6 +320,7 @@ const PropertyEbillsView: React.FC = () => {
 
       showNotification("Ebill deleted successfully!", 'success');
       loadEbills();
+      loadAnalysis(); // Reload analysis after bill deletion
     } catch (err: any) {
       showNotification(err?.message ?? "Failed to delete ebill", 'error');
     }
@@ -238,6 +365,139 @@ const PropertyEbillsView: React.FC = () => {
         )}
       </div>
 
+      {/* Bills Analysis Section */}
+      {!showAddForm && (
+        <div style={{ marginBottom: "30px", padding: "20px", border: "1px solid #ddd", borderRadius: "5px", backgroundColor: "#f9f9f9" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "15px" }}>
+            <h3 style={{ margin: 0 }}>Energy Consumption Analysis</h3>
+            <button
+              onClick={handleRefreshAnalysis}
+              disabled={analyzing}
+              style={{
+                padding: "8px 16px",
+                backgroundColor: analyzing ? "#ccc" : "#007bff",
+                color: "white",
+                border: "none",
+                borderRadius: "4px",
+                cursor: analyzing ? "not-allowed" : "pointer",
+                fontSize: "14px",
+              }}
+            >
+              {analyzing ? "Analyzing..." : "Refresh Analysis"}
+            </button>
+          </div>
+
+          {analysis && analysis.trim() !== "" && !newAnalysis && (
+            <div>
+              <textarea
+                value={editingAnalysis}
+                onChange={handleAnalysisChange}
+                onFocus={() => setIsAnalysisFocused(true)}
+                onBlur={handleAnalysisBlur}
+                disabled={savingAnalysis}
+                style={{
+                  width: "100%",
+                  minHeight: "100px",
+                  padding: "15px",
+                  lineHeight: "1.6",
+                  color: "#333",
+                  fontSize: "14px",
+                  fontFamily: "inherit",
+                  backgroundColor: "white",
+                  borderRadius: "4px",
+                  border: isAnalysisFocused ? "1px solid #007bff" : "none",
+                  boxShadow: isAnalysisFocused ? "0 0 0 0.2rem rgba(0, 123, 255, 0.25)" : "none",
+                  outline: "none",
+                  resize: "vertical",
+                  cursor: isAnalysisFocused ? "text" : "pointer",
+                  transition: "border 0.15s ease-in-out, box-shadow 0.15s ease-in-out",
+                }}
+                placeholder="Click to edit analysis..."
+              />
+              {editingAnalysis !== analysis && (
+                <div style={{ display: "flex", gap: "10px", marginTop: "10px" }}>
+                  <button
+                    onClick={handleSaveAnalysis}
+                    disabled={savingAnalysis}
+                    style={{
+                      padding: "8px 16px",
+                      backgroundColor: savingAnalysis ? "#ccc" : "#28a745",
+                      color: "white",
+                      border: "none",
+                      borderRadius: "4px",
+                      cursor: savingAnalysis ? "not-allowed" : "pointer",
+                      fontSize: "14px",
+                    }}
+                  >
+                    {savingAnalysis ? "Saving..." : "Save"}
+                  </button>
+                  <button
+                    onClick={handleDiscardAnalysis}
+                    disabled={savingAnalysis}
+                    style={{
+                      padding: "8px 16px",
+                      backgroundColor: "#6c757d",
+                      color: "white",
+                      border: "none",
+                      borderRadius: "4px",
+                      cursor: savingAnalysis ? "not-allowed" : "pointer",
+                      fontSize: "14px",
+                    }}
+                  >
+                    Discard
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {!analysis && !newAnalysis && (
+            <p style={{ color: "#666", fontStyle: "italic" }}>No analysis available. Click "Refresh Analysis" to generate one.</p>
+          )}
+
+          {newAnalysis && (
+            <div style={{ marginTop: "15px" }}>
+              <div style={{ padding: "15px", backgroundColor: "#e7f3ff", borderRadius: "4px", border: "1px solid #b3d9ff", marginBottom: "15px" }}>
+                <h4 style={{ marginTop: 0, marginBottom: "10px", color: "#0066cc" }}>New Analysis Preview:</h4>
+                <p style={{ margin: 0, lineHeight: "1.6", color: "#333" }}>{newAnalysis}</p>
+              </div>
+              <div style={{ display: "flex", gap: "10px" }}>
+                <button
+                  onClick={handleConfirmAnalysis}
+                  disabled={storing}
+                  style={{
+                    padding: "8px 16px",
+                    backgroundColor: storing ? "#ccc" : "#28a745",
+                    color: "white",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: storing ? "not-allowed" : "pointer",
+                    fontSize: "14px",
+                  }}
+                >
+                  {storing ? "Saving..." : "Confirm & Save"}
+                </button>
+                <button
+                  onClick={handleDiscardNewAnalysis}
+                  disabled={storing}
+                  style={{
+                    padding: "8px 16px",
+                    backgroundColor: "#6c757d",
+                    color: "white",
+                    border: "none",
+                    borderRadius: "4px",
+                    cursor: storing ? "not-allowed" : "pointer",
+                    fontSize: "14px",
+                  }}
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Add/Edit Form */}
       {showAddForm && (
         <div style={{ marginBottom: "30px", padding: "20px", border: "1px solid #ddd", borderRadius: "5px", backgroundColor: "#f9f9f9" }}>
@@ -266,7 +526,7 @@ const PropertyEbillsView: React.FC = () => {
 
             <div style={{ marginBottom: "15px" }}>
               <label htmlFor="value" style={{ display: "block", marginBottom: "5px" }}>
-                Value *
+                Cost (₪) *
               </label>
               <input
                 type="number"
@@ -281,6 +541,26 @@ const PropertyEbillsView: React.FC = () => {
               />
               {formErrors.value && (
                 <p style={{ color: "red", marginTop: "5px", fontSize: "14px" }}>{formErrors.value[0]}</p>
+              )}
+            </div>
+
+            <div style={{ marginBottom: "15px" }}>
+              <label htmlFor="energy_consumption_kwh" style={{ display: "block", marginBottom: "5px" }}>
+                Energy Consumption (kWh) *
+              </label>
+              <input
+                type="number"
+                id="energy_consumption_kwh"
+                step="0.01"
+                min="0"
+                value={formData.energy_consumption_kwh}
+                onChange={(e) => setFormData({ ...formData, energy_consumption_kwh: e.target.value })}
+                placeholder="450.75"
+                style={{ width: "100%", maxWidth: "300px", padding: "8px" }}
+                required
+              />
+              {formErrors.energy_consumption_kwh && (
+                <p style={{ color: "red", marginTop: "5px", fontSize: "14px" }}>{formErrors.energy_consumption_kwh[0]}</p>
               )}
             </div>
 
@@ -326,7 +606,8 @@ const PropertyEbillsView: React.FC = () => {
           <thead>
             <tr style={{ backgroundColor: "#f5f5f5" }}>
               <th style={{ padding: "10px", textAlign: "left" }}>Date</th>
-              <th style={{ padding: "10px", textAlign: "right" }}>Value</th>
+              <th style={{ padding: "10px", textAlign: "right" }}>Energy Consumption (kWh)</th>
+              <th style={{ padding: "10px", textAlign: "right" }}>Cost (₪)</th>
               <th style={{ padding: "10px", textAlign: "center" }}>Actions</th>
             </tr>
           </thead>
@@ -334,6 +615,7 @@ const PropertyEbillsView: React.FC = () => {
             {ebills.map((ebill) => (
               <tr key={ebill.id}>
                 <td style={{ padding: "10px" }}>{formatEbillDateShort(ebill.date)}</td>
+                <td style={{ padding: "10px", textAlign: "right" }}>{ebill.energy_consumption_kwh.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
                 <td style={{ padding: "10px", textAlign: "right" }}>{formatCurrency(ebill.value)}</td>
                 <td style={{ padding: "10px", textAlign: "center" }}>
                   <button

@@ -4,7 +4,6 @@ import { createPortal } from "react-dom";
 import { Link, useParams } from "react-router-dom";
 import {
   fetchDocumentByReportId,
-  updateDocument,
   listSections,
   createSection,
   updateSection,
@@ -14,6 +13,9 @@ import {
   updateSubsection,
   deleteSubsection,
   setSubsectionOrder,
+  moveSubsectionSection,
+  analyzeDeviceCategoryAnalysis,
+  storeDeviceCategoryAnalysis,
   DocumentSection,
   DocumentSubsection,
   SubsectionType,
@@ -24,125 +26,30 @@ import PageTitle from "../../Components/PageTitle";
 import { api } from "../../api";
 import htmlToPdfmake from 'html-to-pdfmake';
 import html2canvas from 'html2canvas';
-import pdfMake from 'pdfmake/build/pdfmake';
-import pdfFonts from 'pdfmake/build/vfs_fonts';
-import type { TDocumentDefinitions, Content, ContentTable } from 'pdfmake/interfaces';
+import pdfMake, { hasRobotoFonts } from '../../utils/pdfmakeConfig';
+import type { Content, ContentTable } from 'pdfmake/interfaces';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import Plot from 'react-plotly.js';
+import { SubsectionStrategyManager } from './subsectionStrategies';
 
-// Initialize pdfmake with fonts from vfs_fonts
-// Try to use actual font files, with fallback handling
-try {
-  const fontSource: any = pdfFonts;
-  const resolvedVfs =
-    fontSource?.pdfMake?.vfs ??
-    fontSource?.vfs ??
-    fontSource?.default?.pdfMake?.vfs ??
-    fontSource?.default?.vfs ??
-    {};
+type DeviceGroupRow = {
+  deviceKey: string;
+  power: number;
+  operationHours: number;
+  totalConsumption: number;
+  quantity: number;
+};
 
-  // Merge with existing VFS
-  (pdfMake as any).vfs = {
-    ...((pdfMake as any).vfs || {}),
-    ...resolvedVfs
-  };
+type RenderDeviceCategoryParams = {
+  categoryId: number;
+  categoryName?: string;
+  subsection?: DocumentSubsection;
+  showAnalysisText?: boolean;
+  onOpenAnalysisModal?: () => void;
+};
 
-  // Only configure Roboto fonts if ALL required font files are available
-  const hasRobotoRegular = (pdfMake as any).vfs['Roboto-Regular.ttf'];
-  const hasRobotoMedium = (pdfMake as any).vfs['Roboto-Medium.ttf'];
-  const hasRobotoItalic = (pdfMake as any).vfs['Roboto-Italic.ttf'];
-  const hasRobotoMediumItalic = (pdfMake as any).vfs['Roboto-MediumItalic.ttf'];
-  
-  if (hasRobotoRegular && hasRobotoMedium && hasRobotoItalic && hasRobotoMediumItalic) {
-    (pdfMake as any).fonts = {
-      Roboto: {
-        normal: 'Roboto-Regular.ttf',
-        bold: 'Roboto-Medium.ttf',
-        italics: 'Roboto-Italic.ttf',
-        bolditalics: 'Roboto-MediumItalic.ttf'
-      }
-    };
-    console.log('Roboto fonts configured successfully');
-  } else {
-    // Don't configure any fonts if Roboto isn't available
-    // pdfmake will use its built-in default fonts without any configuration
-    console.log('Roboto fonts not available, pdfmake will use built-in defaults');
-    // Don't configure any fonts - let pdfmake use its absolute defaults
-    (pdfMake as any).fonts = {};
-    
-    // Add empty strings to VFS for Roboto fonts to prevent "not found" errors
-    // pdfmake will check VFS first, find empty strings, and fall back to defaults
-    if (!(pdfMake as any).vfs['Roboto-Regular.ttf']) {
-      (pdfMake as any).vfs['Roboto-Regular.ttf'] = '';
-    }
-    if (!(pdfMake as any).vfs['Roboto-Medium.ttf']) {
-      (pdfMake as any).vfs['Roboto-Medium.ttf'] = '';
-    }
-    if (!(pdfMake as any).vfs['Roboto-Italic.ttf']) {
-      (pdfMake as any).vfs['Roboto-Italic.ttf'] = '';
-    }
-    if (!(pdfMake as any).vfs['Roboto-MediumItalic.ttf']) {
-      (pdfMake as any).vfs['Roboto-MediumItalic.ttf'] = '';
-    }
-  }
-} catch (error) {
-  console.warn('Could not load pdfFonts, PDF generation may have font limitations:', error);
-  // Continue without fonts - pdfmake will use defaults
-  (pdfMake as any).vfs = (pdfMake as any).vfs || {};
-  // Don't configure any fonts - let pdfmake use its built-in defaults
-  (pdfMake as any).fonts = {};
-  
-  // Add empty strings to VFS for Roboto fonts to prevent "not found" errors
-  if (!(pdfMake as any).vfs['Roboto-Regular.ttf']) {
-    (pdfMake as any).vfs['Roboto-Regular.ttf'] = '';
-  }
-  if (!(pdfMake as any).vfs['Roboto-Medium.ttf']) {
-    (pdfMake as any).vfs['Roboto-Medium.ttf'] = '';
-  }
-  if (!(pdfMake as any).vfs['Roboto-Italic.ttf']) {
-    (pdfMake as any).vfs['Roboto-Italic.ttf'] = '';
-  }
-  if (!(pdfMake as any).vfs['Roboto-MediumItalic.ttf']) {
-    (pdfMake as any).vfs['Roboto-MediumItalic.ttf'] = '';
-  }
-}
-
-// Add comprehensive error handlers to catch pdfmake font errors
-if (typeof window !== 'undefined') {
-  // Handle synchronous errors
-  const originalWindowError = window.onerror;
-  window.onerror = function(message, source, lineno, colno, error) {
-    // Suppress font errors from pdfmake (Roboto, Helvetica, etc.)
-    if (typeof message === 'string' && 
-        message.includes('not found in virtual file system') && 
-        (message.includes('Roboto') || message.includes('Helvetica') || message.includes('.ttf') || message.includes('.afm'))) {
-      console.warn('PDF font warning (suppressed):', message);
-      return true; // Suppress the error
-    }
-    // Call original error handler for other errors
-    if (originalWindowError) {
-      return originalWindowError.call(this, message, source, lineno, colno, error);
-    }
-    return false;
-  };
-  
-  // Handle unhandled promise rejections
-  window.addEventListener('unhandledrejection', function(event) {
-    const reason = event.reason;
-    const message = reason?.message || reason?.toString() || '';
-    // Suppress font errors from pdfmake (Roboto, Helvetica, etc.)
-    if (typeof message === 'string' && 
-        message.includes('not found in virtual file system') && 
-        (message.includes('Roboto') || message.includes('Helvetica') || message.includes('.ttf') || message.includes('.afm'))) {
-      console.warn('PDF font warning (suppressed):', message);
-      event.preventDefault(); // Prevent the error from being logged
-      return;
-    }
-  });
-}
-
-// Note: pdfmake font errors are warnings and don't prevent PDF generation
-// The PDF will be generated using pdfmake's default fonts (Helvetica) if Roboto is not available
+// pdfmake is configured in src/utils/pdfmakeConfig.ts
+// Fonts are initialized there, including Roboto if available
 
 export default function DocumentEditor() {
   const { showNotification } = useNotification();
@@ -163,6 +70,7 @@ export default function DocumentEditor() {
   const [electricityBalance, setElectricityBalance] = useState<Array<{ load_type: string; total_consumption_kwh: number; percentage: number }>>([]);
   const [electricityBalanceAnalysis, setElectricityBalanceAnalysis] = useState<string | null>(null);
   const [deviceCategories, setDeviceCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
+  const [propertyDevices, setPropertyDevices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -185,20 +93,40 @@ export default function DocumentEditor() {
   const billsChartRef = useRef<HTMLDivElement | null>(null);
   const electricityBalanceChartRef = useRef<HTMLDivElement | null>(null);
   const electricityBalanceSankeyRef = useRef<HTMLDivElement | null>(null);
+  const deviceCategoryChartRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const deviceCategorySankeyRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const [categoryAnalysisModal, setCategoryAnalysisModal] = useState<{
+    isOpen: boolean;
+    subsection: DocumentSubsection | null;
+    categoryId?: number;
+    categoryName?: string;
+  }>({ isOpen: false, subsection: null });
+  const [categoryAnalysisForm, setCategoryAnalysisForm] = useState<{ intro: string; outro: string }>({
+    intro: '',
+    outro: '',
+  });
+  const [categoryAnalysisOriginal, setCategoryAnalysisOriginal] = useState<{ intro: string; outro: string }>({
+    intro: '',
+    outro: '',
+  });
+  const [categoryAnalysisLoading, setCategoryAnalysisLoading] = useState(false);
+  const [categoryAnalysisSaving, setCategoryAnalysisSaving] = useState(false);
+  const [categoryAnalysisError, setCategoryAnalysisError] = useState<string | null>(null);
 
   const loadDeviceCategories = useCallback(async (propertyId: number) => {
     try {
       const response = await api.get(`/property-devices?property_id=${propertyId}`);
       if (response.data && Array.isArray(response.data)) {
+        const deviceData = response.data;
         const categoryMap = new Map<number, string>();
-        response.data.forEach((device: any) => {
+        deviceData.forEach((device: any) => {
           const categoryId = device.category_id;
           const categoryName =
             device.category?.lookup_value ||
             device.category?.name ||
             device.category_name;
           if (categoryId && categoryName) {
-            categoryMap.set(categoryId, categoryName);
+            categoryMap.set(Number(categoryId), categoryName);
           }
         });
         const categoriesArray = Array.from(categoryMap.entries()).map(([id, name]) => ({
@@ -207,12 +135,15 @@ export default function DocumentEditor() {
           slug: `device_category_${id}`
         }));
         setDeviceCategories(categoriesArray);
+        setPropertyDevices(deviceData);
       } else {
         setDeviceCategories([]);
+        setPropertyDevices([]);
       }
     } catch (error) {
       console.error('Could not load device categories:', error);
       setDeviceCategories([]);
+      setPropertyDevices([]);
     }
   }, []);
 
@@ -455,22 +386,6 @@ export default function DocumentEditor() {
 
   useEffect(() => { if (reportId) load(); }, [reportId, load]);
 
-  async function onDocMetaSave() {
-    if (!doc) return;
-    const title = prompt("Document title", doc.title) ?? doc.title;
-    const status = prompt("Status (draft/published/archived)", doc.status) ?? doc.status;
-    setSaving(true);
-    try {
-      await updateDocument(doc.id, { title, status });
-      await load();
-      showNotification("Document updated successfully", 'success');
-    } catch (e: any) {
-      showNotification(e?.message ?? "Failed to update document", 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
-
   // Section management
   async function addNewSection() {
     if (!newSectionTitle.trim() || !doc) return;
@@ -647,19 +562,532 @@ export default function DocumentEditor() {
     return numericValue.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   };
 
-  const pushHtmlContent = (contentArray: Content[], html?: string | null) => {
-    if (!html) return;
-    const parsed = htmlToPdfmake(html, {
-      defaultStyles: {
-        p: { margin: [0, 6, 0, 6] },
-        strong: { fontSize: 12 }, // Increased fontSize instead of bold
-        b: { fontSize: 12 }, // Increased fontSize instead of bold
-        em: { fontSize: 11 }, // Removed italics to avoid font loading
-        i: { fontSize: 11 } // Removed italics to avoid font loading
+  const deviceCategoryTables = useMemo(() => {
+    const tables: Record<number, { rows: DeviceGroupRow[]; grandTotal: number }> = {};
+    const rowMaps: Record<number, Map<string, DeviceGroupRow>> = {};
+
+    propertyDevices.forEach((device) => {
+      const categoryId = Number(device.category_id);
+      if (!Number.isFinite(categoryId)) {
+        return;
+      }
+
+      if (!rowMaps[categoryId]) {
+        rowMaps[categoryId] = new Map<string, DeviceGroupRow>();
+        tables[categoryId] = { rows: [], grandTotal: 0 };
+      }
+
+      const deviceKey =
+        device.device?.lookup_value ||
+        device.device?.name ||
+        device.device_key ||
+        'Unspecified device';
+      const power = Number(device.power) || 0;
+      const operationHours = Number(device.operation_hours) || 0;
+      const quantity = Number(device.quantity) || 0;
+      const totalConsumption =
+        Number(device.total_consumption) ||
+        (power * operationHours * (quantity || 1));
+
+      const groupKey = `${deviceKey}|${power}|${operationHours}`;
+      const existing = rowMaps[categoryId]!.get(groupKey);
+
+      if (existing) {
+        existing.totalConsumption += totalConsumption;
+        existing.quantity += quantity;
+      } else {
+        rowMaps[categoryId]!.set(groupKey, {
+          deviceKey,
+          power,
+          operationHours,
+          totalConsumption,
+          quantity,
+        });
+      }
+
+      tables[categoryId]!.grandTotal += totalConsumption;
+    });
+
+    Object.entries(rowMaps).forEach(([catId, map]) => {
+      tables[Number(catId)]!.rows = Array.from(map.values()).sort((a, b) => {
+        if (a.deviceKey !== b.deviceKey) {
+          return a.deviceKey.localeCompare(b.deviceKey);
+        }
+        if (a.power !== b.power) {
+          return a.power - b.power;
+        }
+        return a.operationHours - b.operationHours;
+      });
+    });
+
+    return tables;
+  }, [propertyDevices]);
+
+  // Device category map for all device categories
+  const deviceCategoryMap = useMemo(() => {
+    const map = new Map<string, { id: number; name: string }>();
+    deviceCategories.forEach((category) => {
+      if (category.slug && category.slug.startsWith('device_category_')) {
+        map.set(category.slug, { id: category.id, name: category.name });
       }
     });
-    if (parsed && Array.isArray(parsed) && parsed.length > 0) {
-      contentArray.push({ stack: parsed, margin: [0, 0, 0, 10] });
+    return map;
+  }, [deviceCategories]);
+
+  const formatNumber = useCallback(
+    (value: number, fractionDigits = 2) =>
+      value.toLocaleString(undefined, {
+        minimumFractionDigits: fractionDigits,
+        maximumFractionDigits: fractionDigits,
+      }),
+    []
+  );
+
+  const renderDeviceCategoryTable = useCallback(
+    ({
+      categoryId,
+      categoryName,
+      subsection,
+      showAnalysisText = true,
+      onOpenAnalysisModal,
+    }: RenderDeviceCategoryParams) => {
+      const tableData = deviceCategoryTables[categoryId];
+      if (!tableData || tableData.rows.length === 0) {
+        return (
+          <div style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px', color: '#333333' }}>
+            No device data available for this category.
+          </div>
+        );
+      }
+
+      return (
+        <>
+          {showAnalysisText && subsection?.analysis_intro && (
+            <div
+              style={{
+                marginBottom: '16px',
+                fontSize: '14px',
+                lineHeight: '1.6',
+                color: '#333333',
+                whiteSpace: 'pre-line',
+              }}
+            >
+              {subsection.analysis_intro}
+            </div>
+          )}
+          <div
+            style={{
+              marginBottom: '12px',
+              fontSize: '14px',
+              fontWeight: 'bold',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '12px',
+            }}
+          >
+            <span>
+              {categoryName && categoryName.length > 0
+                ? `${categoryName} Consumption`
+                : 'Lighting Consumption'}
+            </span>
+            {onOpenAnalysisModal && (
+              <button
+                onClick={onOpenAnalysisModal}
+                style={{
+                  padding: '6px 14px',
+                  backgroundColor: '#228B22',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '4px',
+                  cursor: 'pointer',
+                  fontSize: '13px',
+                }}
+              >
+                Analysis
+              </button>
+            )}
+          </div>
+          <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+            <thead>
+              <tr>
+                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Device type</th>
+                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Watt</th>
+                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Operation Time(h/Year)</th>
+                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Total number</th>
+                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Consumption (kWh)</th>
+              </tr>
+            </thead>
+            <tbody>
+              {tableData.rows.map((row, idx) => (
+                <tr key={`${row.deviceKey}-${idx}`}>
+                  <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>{row.deviceKey}</td>
+                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.power, 0)}</td>
+                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.operationHours)}</td>
+                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.quantity, 0)}</td>
+                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.totalConsumption)}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={4} style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                  Grand Total
+                </td>
+                <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                  {formatNumber(tableData.grandTotal)}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+          {(() => {
+            const summaryMap = new Map<string, number>();
+            tableData.rows.forEach((row) => {
+              summaryMap.set(
+                row.deviceKey,
+                (summaryMap.get(row.deviceKey) || 0) + row.totalConsumption
+              );
+            });
+            const summaryRows = Array.from(summaryMap.entries()).map(([deviceKey, totalConsumption]) => ({
+              deviceKey,
+              totalConsumption,
+              percentage: tableData.grandTotal > 0 ? (totalConsumption / tableData.grandTotal) * 100 : 0,
+            })).sort((a, b) => b.totalConsumption - a.totalConsumption);
+
+            if (summaryRows.length === 0) {
+              return null;
+            }
+
+            return (
+              <>
+                <div style={{ marginTop: '24px', marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                  Total {categoryName || 'Lighting'} Consumption
+                </div>
+                <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                  <thead>
+                    <tr>
+                      <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Device type</th>
+                      <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Consumption (kWh)</th>
+                      <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Percentage (%)</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {summaryRows.map((row, idx) => (
+                      <tr key={`${row.deviceKey}-${idx}`}>
+                        <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>{row.deviceKey}</td>
+                        <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.totalConsumption)}</td>
+                        <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.percentage)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                        Grand Total
+                      </td>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                        {formatNumber(tableData.grandTotal)}
+                      </td>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                        100.00
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+                {(() => {
+                  const isElectricalAppliances = categoryName && 
+                    categoryName.toLowerCase().includes('electrical appliances');
+                  
+                  if (isElectricalAppliances) {
+                    // Render Sankey chart for electrical appliances
+                    const formatPercentage = (value: number) => {
+                      if (value === null || typeof value === 'undefined' || Number.isNaN(value)) {
+                        return '0%';
+                      }
+                      const rounded = Math.round(value * 100) / 100;
+                      return `${rounded}%`;
+                    };
+
+                    // Create nodes: source (Total) + targets (each device type)
+                    const nodes = [
+                      { label: `Total ${categoryName} Consumption (100%)` },
+                      ...summaryRows.map(row => ({ 
+                        label: `${row.deviceKey} (${formatPercentage(row.percentage)})` 
+                      }))
+                    ];
+
+                    // Create links: from source (index 0) to each target
+                    const links = summaryRows.map((row, index) => ({
+                      source: 0,
+                      target: index + 1,
+                      value: row.percentage,
+                      label: `${row.deviceKey}: ${formatPercentage(row.percentage)}`
+                    }));
+
+                    const sankeyData: any = {
+                      type: 'sankey',
+                      node: {
+                        pad: 15,
+                        thickness: 20,
+                        line: {
+                          color: 'black',
+                          width: 0.5
+                        },
+                        label: nodes.map(n => n.label),
+                        color: ['#228B22', ...summaryRows.map((_, i) => {
+                          const colors = ['#32CD32', '#90EE90', '#98FB98', '#ADFF2F', '#7CFC00', '#228B22'];
+                          return colors[i % colors.length];
+                        })]
+                      },
+                      link: {
+                        source: links.map(l => l.source),
+                        target: links.map(l => l.target),
+                        value: links.map(l => l.value),
+                        label: links.map(l => l.label),
+                        color: links.map(() => 'rgba(34, 139, 34, 0.4)')
+                      }
+                    };
+
+                    return (
+                      <div style={{ marginTop: '32px', marginBottom: '10px' }}>
+                        <div 
+                          ref={(el) => {
+                            if (el && categoryId) {
+                              deviceCategorySankeyRefs.current.set(categoryId, el);
+                            }
+                          }}
+                          style={{ width: '100%', height: '400px' }}
+                        >
+                          <Plot
+                            data={[sankeyData]}
+                            layout={{
+                              font: { size: 12 },
+                              height: 400,
+                              margin: { l: 0, r: 0, t: 0, b: 0 }
+                            }}
+                            config={{ displayModeBar: false }}
+                            style={{ width: '100%', height: '100%' }}
+                          />
+                        </div>
+                        <div style={{ textAlign: 'center', marginTop: '4px', marginBottom: '0px', fontSize: '14px', fontWeight: 'bold' }}>
+                          {categoryName} Consumption
+                        </div>
+                      </div>
+                    );
+                  } else {
+                    // Render Pie chart for other categories (like lighting)
+                    return (
+                      <div style={{ marginTop: '32px', marginBottom: '10px' }}>
+                        <div 
+                          ref={(el) => {
+                            if (el && categoryId) {
+                              deviceCategoryChartRefs.current.set(categoryId, el);
+                            }
+                          }}
+                          style={{ width: '100%', height: '300px' }}
+                        >
+                          <ResponsiveContainer width="100%" height="100%">
+                            <PieChart>
+                              <Pie
+                                data={summaryRows}
+                                dataKey="percentage"
+                                nameKey="deviceKey"
+                                cx="50%"
+                                cy="50%"
+                                outerRadius={120}
+                                label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                              >
+                                {summaryRows.map((entry, index) => {
+                                  const colors = ['#228B22', '#32CD32', '#90EE90', '#98FB98', '#ADFF2F', '#7CFC00'];
+                                  return <Cell key={`lighting-cell-${index}`} fill={colors[index % colors.length]} />;
+                                })}
+                              </Pie>
+                            </PieChart>
+                          </ResponsiveContainer>
+                        </div>
+                        <div style={{ textAlign: 'center', marginTop: '4px', marginBottom: '0px', fontSize: '14px', fontWeight: 'bold' }}>
+                          {categoryName || 'Lighting'} Consumption
+                        </div>
+                      </div>
+                    );
+                  }
+                })()}
+              </>
+            );
+          })()}
+          {showAnalysisText && subsection?.analysis_outro && (
+            <div
+              style={{
+                marginTop: '16px',
+                fontSize: '14px',
+                lineHeight: '1.6',
+                color: '#333333',
+                whiteSpace: 'pre-line',
+              }}
+            >
+              {subsection.analysis_outro}
+            </div>
+          )}
+        </>
+      );
+    },
+    [deviceCategoryTables, formatNumber]
+  );
+
+  const categoryAnalysisHasChanges = useMemo(
+    () =>
+      categoryAnalysisForm.intro !== categoryAnalysisOriginal.intro ||
+      categoryAnalysisForm.outro !== categoryAnalysisOriginal.outro,
+    [categoryAnalysisForm, categoryAnalysisOriginal]
+  );
+
+  const openCategoryAnalysisModal = useCallback(
+    (subsection: DocumentSubsection, categoryId: number, categoryName?: string) => {
+      const intro = subsection.analysis_intro ?? '';
+      const outro = subsection.analysis_outro ?? '';
+      setCategoryAnalysisModal({ isOpen: true, subsection, categoryId, categoryName });
+      setCategoryAnalysisForm({ intro, outro });
+      setCategoryAnalysisOriginal({ intro, outro });
+      setCategoryAnalysisError(null);
+    },
+    []
+  );
+
+  // Strategy manager for rendering subsections
+  const subsectionStrategyManager = useMemo(() => {
+    return SubsectionStrategyManager.createDefault(
+      deviceCategoryMap,
+      deviceCategoryTables,
+      renderDeviceCategoryTable,
+      doc ? openCategoryAnalysisModal : undefined
+    );
+  }, [deviceCategoryMap, deviceCategoryTables, renderDeviceCategoryTable, doc, openCategoryAnalysisModal]);
+
+  const closeCategoryAnalysisModal = useCallback(() => {
+    setCategoryAnalysisModal({ isOpen: false, subsection: null });
+    setCategoryAnalysisError(null);
+    setCategoryAnalysisLoading(false);
+    setCategoryAnalysisSaving(false);
+  }, []);
+
+  const handleCategoryAnalysisChange = useCallback((field: 'intro' | 'outro', value: string) => {
+    setCategoryAnalysisForm((prev) => ({ ...prev, [field]: value }));
+  }, []);
+
+  const resetCategoryAnalysisForm = useCallback(() => {
+    setCategoryAnalysisForm(categoryAnalysisOriginal);
+    setCategoryAnalysisError(null);
+  }, [categoryAnalysisOriginal]);
+
+  const refreshCategoryAnalysis = useCallback(async () => {
+    if (!doc?.id || !categoryAnalysisModal.subsection) {
+      return;
+    }
+    setCategoryAnalysisLoading(true);
+    setCategoryAnalysisError(null);
+    try {
+      const response = await analyzeDeviceCategoryAnalysis(doc.id, categoryAnalysisModal.subsection.id);
+      setCategoryAnalysisForm({
+        intro: response.analysis.intro,
+        outro: response.analysis.outro,
+      });
+    } catch (error: any) {
+      const message = error?.response?.data?.error ?? error?.message ?? 'Failed to generate analysis.';
+      setCategoryAnalysisError(message);
+      showNotification(message, 'error');
+    } finally {
+      setCategoryAnalysisLoading(false);
+    }
+  }, [doc?.id, categoryAnalysisModal.subsection, showNotification]);
+
+  const saveCategoryAnalysis = useCallback(async () => {
+    if (!doc?.id || !categoryAnalysisModal.subsection) {
+      return;
+    }
+    setCategoryAnalysisSaving(true);
+    setCategoryAnalysisError(null);
+    try {
+      const response = await storeDeviceCategoryAnalysis(doc.id, categoryAnalysisModal.subsection.id, {
+        analysis_intro: categoryAnalysisForm.intro,
+        analysis_outro: categoryAnalysisForm.outro,
+      });
+      const updatedSubsection = response.subsection;
+
+      setSections((prevSections) =>
+        prevSections.map((section) => ({
+          ...section,
+          subsections: section.subsections?.map((ss) =>
+            ss.id === updatedSubsection.id ? { ...ss, ...updatedSubsection } : ss
+          ) ?? section.subsections,
+        }))
+      );
+      setCategoryAnalysisModal((prev) =>
+        prev.isOpen ? { ...prev, subsection: updatedSubsection } : prev
+      );
+      const intro = updatedSubsection.analysis_intro ?? '';
+      const outro = updatedSubsection.analysis_outro ?? '';
+      setCategoryAnalysisOriginal({ intro, outro });
+      setCategoryAnalysisForm({ intro, outro });
+      showNotification('Analysis saved successfully', 'success');
+    } catch (error: any) {
+      const message = error?.response?.data?.error ?? error?.message ?? 'Failed to save analysis.';
+      setCategoryAnalysisError(message);
+      showNotification(message, 'error');
+    } finally {
+      setCategoryAnalysisSaving(false);
+    }
+  }, [doc?.id, categoryAnalysisModal.subsection, categoryAnalysisForm, setSections, showNotification]);
+
+  // Recursively remove font references from content to avoid "Unknown font format" errors
+  const removeFontReferences = (content: any): any => {
+    if (content === null || content === undefined) {
+      return content;
+    }
+    
+    if (Array.isArray(content)) {
+      return content.map(item => removeFontReferences(item));
+    }
+    
+    if (typeof content === 'object') {
+      const cleaned: any = {};
+      for (const key in content) {
+        // Remove all font-related properties
+        if (key === 'font' || key === 'fontFamily' || key === 'fonts') {
+          // Skip font properties completely
+          continue;
+        }
+        // Recursively clean nested objects
+        cleaned[key] = removeFontReferences(content[key]);
+      }
+      return cleaned;
+    }
+    
+    return content;
+  };
+
+  const pushHtmlContent = (contentArray: Content[], html?: string | null) => {
+    if (!html) return;
+    
+    // Configure defaultStyles for htmlToPdfmake (no font references)
+    const defaultStylesConfig: any = {
+        p: { margin: [0, 6, 0, 6] },
+      strong: { fontSize: 12 },
+      b: { fontSize: 12 },
+      em: { fontSize: 11 },
+      i: { fontSize: 11 }
+    };
+    
+    // Parse HTML to pdfmake content
+    const parsed = htmlToPdfmake(html, {
+      defaultStyles: defaultStylesConfig
+    });
+    
+    // Only remove font references if Roboto is not configured
+    // htmlToPdfmake might add font: 'Roboto' even if it's not available
+    const cleaned = hasRobotoFonts() ? parsed : removeFontReferences(parsed);
+    
+    if (cleaned && Array.isArray(cleaned) && cleaned.length > 0) {
+      contentArray.push({ stack: cleaned, margin: [0, 0, 0, 10] });
     }
   };
 
@@ -768,6 +1196,95 @@ export default function DocumentEditor() {
             { text: totalRow.total_consumption_kwh.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }), style: 'tableCell', fontSize: 11 },
             { text: `${totalRow.percentage}%`, style: 'tableCell', fontSize: 11 }
           ]] : [])
+        ]
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 12]
+    };
+  };
+
+  const buildDeviceCategoryTable = (categoryId: number): ContentTable | null => {
+    const tableData = deviceCategoryTables[categoryId];
+    if (!tableData || tableData.rows.length === 0) {
+      return null;
+    }
+
+    return {
+      table: {
+        headerRows: 1,
+        widths: ['*', 'auto', 'auto', 'auto', 'auto'],
+        body: [
+          [
+            { text: 'Device type', style: 'tableHeader' },
+            { text: 'Watt', style: 'tableHeader' },
+            { text: 'Operation Time(h/Year)', style: 'tableHeader' },
+            { text: 'Total number', style: 'tableHeader' },
+            { text: 'Consumption (kWh)', style: 'tableHeader' }
+          ],
+          ...tableData.rows.map((row) => [
+            { text: row.deviceKey, style: 'tableCell' },
+            { text: formatNumber(row.power, 0), style: 'tableCell' },
+            { text: formatNumber(row.operationHours), style: 'tableCell' },
+            { text: formatNumber(row.quantity, 0), style: 'tableCell' },
+            { text: formatNumber(row.totalConsumption), style: 'tableCell' }
+          ]),
+          [
+            { text: 'Grand Total', colSpan: 4, style: 'tableCell', fontSize: 11 },
+            {},
+            {},
+            {},
+            { text: formatNumber(tableData.grandTotal), style: 'tableCell', fontSize: 11 }
+          ]
+        ]
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 12]
+    };
+  };
+
+  const buildDeviceCategorySummaryTable = (categoryId: number): ContentTable | null => {
+    const tableData = deviceCategoryTables[categoryId];
+    if (!tableData || tableData.rows.length === 0) {
+      return null;
+    }
+
+    const summaryMap = new Map<string, number>();
+    tableData.rows.forEach((row) => {
+      summaryMap.set(
+        row.deviceKey,
+        (summaryMap.get(row.deviceKey) || 0) + row.totalConsumption
+      );
+    });
+    const summaryRows = Array.from(summaryMap.entries()).map(([deviceKey, totalConsumption]) => ({
+      deviceKey,
+      totalConsumption,
+      percentage: tableData.grandTotal > 0 ? (totalConsumption / tableData.grandTotal) * 100 : 0,
+    })).sort((a, b) => b.totalConsumption - a.totalConsumption);
+
+    if (summaryRows.length === 0) {
+      return null;
+    }
+
+    return {
+      table: {
+        headerRows: 1,
+        widths: ['*', 'auto', 'auto'],
+        body: [
+          [
+            { text: 'Device type', style: 'tableHeader' },
+            { text: 'Consumption (kWh)', style: 'tableHeader' },
+            { text: 'Percentage (%)', style: 'tableHeader' }
+          ],
+          ...summaryRows.map((row) => [
+            { text: row.deviceKey, style: 'tableCell' },
+            { text: formatNumber(row.totalConsumption), style: 'tableCell' },
+            { text: formatNumber(row.percentage), style: 'tableCell' }
+          ]),
+          [
+            { text: 'Grand Total', style: 'tableCell', fontSize: 11 },
+            { text: formatNumber(tableData.grandTotal), style: 'tableCell', fontSize: 11 },
+            { text: '100.00', style: 'tableCell', fontSize: 11 }
+          ]
         ]
       },
       layout: 'lightHorizontalLines',
@@ -936,6 +1453,62 @@ export default function DocumentEditor() {
         }
       }
 
+      // Capture device category pie charts
+      const deviceCategoryChartDataUrls = new Map<number, string>();
+      // Capture charts in parallel
+      const chartCapturePromises = Array.from(deviceCategoryChartRefs.current.entries()).map(async ([categoryId, chartRef]) => {
+        if (chartRef && deviceCategoryTables[categoryId]?.rows.length > 0) {
+          try {
+            const canvas = await html2canvas(chartRef, {
+              backgroundColor: '#ffffff',
+              scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+              useCORS: true,
+              logging: false
+            });
+            return { categoryId, dataUrl: canvas.toDataURL('image/png') };
+          } catch (chartError) {
+            console.warn(`Failed to capture device category chart for category ${categoryId}:`, chartError);
+            return null;
+          }
+        }
+        return null;
+      });
+      
+      const chartResults = await Promise.all(chartCapturePromises);
+      chartResults.forEach(result => {
+        if (result) {
+          deviceCategoryChartDataUrls.set(result.categoryId, result.dataUrl);
+        }
+      });
+
+      // Capture device category Sankey charts
+      const deviceCategorySankeyDataUrls = new Map<number, string>();
+      // Capture Sankey charts in parallel
+      const sankeyCapturePromises = Array.from(deviceCategorySankeyRefs.current.entries()).map(async ([categoryId, chartRef]) => {
+        if (chartRef && deviceCategoryTables[categoryId]?.rows.length > 0) {
+          try {
+            const canvas = await html2canvas(chartRef, {
+              backgroundColor: '#ffffff',
+              scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+              useCORS: true,
+              logging: false
+            });
+            return { categoryId, dataUrl: canvas.toDataURL('image/png') };
+          } catch (chartError) {
+            console.warn(`Failed to capture device category Sankey chart for category ${categoryId}:`, chartError);
+            return null;
+          }
+        }
+        return null;
+      });
+      
+      const sankeyResults = await Promise.all(sankeyCapturePromises);
+      sankeyResults.forEach(result => {
+        if (result) {
+          deviceCategorySankeyDataUrls.set(result.categoryId, result.dataUrl);
+        }
+      });
+
       // Cover page
       if (currentReport) {
         const coverStack: Content[] = [];
@@ -1043,8 +1616,10 @@ export default function DocumentEditor() {
         (electricityBalanceSankeyDataUrl && electricityBalance.length > 0) || 
         sections?.some(section => 
           section.subsections?.some(subsection => 
-            subsection.subsection_type === 'images' && subsection.images && 
-            (Array.isArray(subsection.images) ? subsection.images.length > 0 : true)
+            (subsection.subsection_type === 'images' && subsection.images && 
+            (Array.isArray(subsection.images) ? subsection.images.length > 0 : true)) ||
+            (subsection.slug && subsection.slug.startsWith('device_category_') && 
+             deviceCategoryTables[parseInt(subsection.slug.replace('device_category_', ''), 10)]?.rows.length > 0)
           )
         ) || false;
       // Pre-scan to check if there will be tables
@@ -1052,7 +1627,9 @@ export default function DocumentEditor() {
         section.subsections?.some(subsection => 
           (subsection.slug === 'abbreviations' && abbreviations.length > 0) ||
           (subsection.slug === 'tariffs' && tariffs.length > 0) ||
-          (subsection.slug === 'bills' && bills.length > 0)
+          (subsection.slug === 'bills' && bills.length > 0) ||
+          (subsection.slug && subsection.slug.startsWith('device_category_') && 
+           deviceCategoryTables[parseInt(subsection.slug.replace('device_category_', ''), 10)]?.rows.length > 0)
         )
       ) || false;
       
@@ -1425,7 +2002,9 @@ export default function DocumentEditor() {
                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
                           (ss.slug === 'bills' && bills.length > 0) ||
-                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0)) {
+                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                         introTableNum++;
                       }
                     }
@@ -1528,6 +2107,127 @@ export default function DocumentEditor() {
                     style: 'bodyText',
                     margin: [0, 0, 0, 12],
                     alignment: 'left'
+                  });
+                }
+              } else if (subsection.slug && subsection.slug.startsWith('device_category_')) {
+                // Handle device category subsections
+                const categoryId = parseInt(subsection.slug.replace('device_category_', ''), 10);
+                const category = deviceCategories.find(cat => cat.id === categoryId);
+                const categoryName = category?.name || 'Lighting';
+                const tableData = deviceCategoryTables[categoryId];
+
+                if (tableData && tableData.rows.length > 0) {
+                  // Add analysis intro if available
+                  if (subsection.analysis_intro) {
+                    content.push({
+                      text: subsection.analysis_intro,
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+
+                  // Calculate table number
+                  tableCounter++;
+                  const tableDescription = `${categoryName} Consumption`;
+                  const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                  tables.push({
+                    tableNumber: tableCounter,
+                    description: tableDescription,
+                    sectionNumber,
+                    subsectionNumber: subsectionIndex + 1,
+                    page: displayedPage
+                  });
+
+                  // Add table caption
+                  content.push({
+                    text: `Table ${tableCounter}: ${tableDescription}`,
+                    style: 'tableCaption',
+                    margin: [0, 6, 0, 6],
+                    fontSize: 12
+                  });
+
+                  // Add main device category table
+                  const mainTable = buildDeviceCategoryTable(categoryId);
+                  if (mainTable) {
+                    content.push(mainTable);
+                  }
+
+                  // Add summary table
+                  const summaryTable = buildDeviceCategorySummaryTable(categoryId);
+                  if (summaryTable) {
+                    // Number the summary table
+                    tableCounter++;
+                    const summaryTableDescription = `Total ${categoryName} Consumption`;
+                    tables.push({
+                      tableNumber: tableCounter,
+                      description: summaryTableDescription,
+                      sectionNumber,
+                      subsectionNumber: subsectionIndex + 1,
+                      page: displayedPage
+                    });
+
+                    content.push({
+                      text: `Table ${tableCounter}: ${summaryTableDescription}`,
+                      style: 'tableCaption',
+                      margin: [0, 12, 0, 6],
+                      fontSize: 12
+                    });
+                    content.push(summaryTable);
+                  }
+
+                  // Add chart if available (pie chart for most categories, Sankey for electrical appliances)
+                  const isElectricalAppliances = categoryName && 
+                    categoryName.toLowerCase().includes('electrical appliances');
+                  
+                  const chartDataUrl = isElectricalAppliances 
+                    ? deviceCategorySankeyDataUrls.get(categoryId)
+                    : deviceCategoryChartDataUrls.get(categoryId);
+                  
+                  if (chartDataUrl) {
+                    figureCounter++;
+                    const figureCaption = `${categoryName} Consumption`;
+                    const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
+                    
+                    // Track figure
+                    figures.push({
+                      figureNumber: figureCounter,
+                      caption: figureCaption,
+                      sectionNumber,
+                      subsectionNumber: subsectionIndex + 1,
+                      page: displayedPage,
+                      type: 'chart'
+                    });
+                    
+                    content.push({
+                      image: chartDataUrl,
+                      width: 500,
+                      alignment: 'center',
+                      margin: [0, 12, 0, 6]
+                    });
+                    // Add caption under the figure
+                    content.push({
+                      text: figureLabel,
+                      style: 'chartCaption',
+                      alignment: 'center',
+                      margin: [0, 0, 0, 12]
+                    });
+                  }
+
+                  // Add analysis outro if available
+                  if (subsection.analysis_outro) {
+                    content.push({
+                      text: subsection.analysis_outro,
+                      style: 'bodyText',
+                      margin: [0, 12, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+                } else {
+                  content.push({
+                    text: `No device data available for ${categoryName}.`,
+                    style: 'infoText',
+                    margin: [0, 0, 0, 10]
                   });
                 }
               } else if (subsection.subsection_type === 'pdf') {
@@ -1835,14 +2535,13 @@ export default function DocumentEditor() {
   const hasCoverPage = !!report;
   const hasTOC = hasCoverPage && sections && sections.length > 0;
   
+  
   const docDefinition: any = {
     info: {
       title: documentTitle
     },
     pageSize: 'A4',
     pageMargins: [40, 60, 40, 60],
-    // Fonts are configured globally - don't override here
-    // pdfmake will use the fonts configured in the initialization
     header: (currentPage: number) => {
       if (!headerImageData) {
         return { text: '' };
@@ -1956,62 +2655,19 @@ export default function DocumentEditor() {
     defaultStyle: {
       fontSize: 11,
       lineHeight: 1.4,
-      color: '#333333'
-      // No font specified - pdfmake will use its absolute default
+      color: '#333333',
+      font: 'Roboto' // Roboto is always available from vfs_fonts
     },
   };
 
-      try {
-        // Ensure Roboto fonts are not configured if they're not available
-        const hasRobotoFonts = (pdfMake as any).vfs && 
-          (pdfMake as any).vfs['Roboto-Regular.ttf'] && 
-          (pdfMake as any).vfs['Roboto-Medium.ttf'] &&
-          (pdfMake as any).vfs['Roboto-Italic.ttf'] &&
-          (pdfMake as any).vfs['Roboto-MediumItalic.ttf'];
-        
-        if (!hasRobotoFonts) {
-          // Completely remove Roboto font configuration
-          if ((pdfMake as any).fonts && (pdfMake as any).fonts.Roboto) {
-            delete (pdfMake as any).fonts.Roboto;
-          }
-          // Ensure fonts object exists but is empty or doesn't reference Roboto
-          if (!(pdfMake as any).fonts) {
-            (pdfMake as any).fonts = {};
-          }
-          console.log('Roboto fonts not available - using pdfmake defaults');
-        }
-        
-        const pdfDoc = pdfMake.createPdf(docDefinition);
-        
-        // The download method will generate and download the PDF
-        // Font errors are caught by our global error handlers and won't break functionality
+      // Roboto is always configured, so we don't need to clean font references
+      const cleanedDocDefinition = hasRobotoFonts() ? docDefinition : removeFontReferences(docDefinition);
+      
+      // Generate PDF with properly configured fonts
+      // Fonts are configured in src/utils/pdfmakeConfig.ts
+        const pdfDoc = pdfMake.createPdf(cleanedDocDefinition);
         pdfDoc.download(`${documentTitle.replace(/\s+/g, '_')}.pdf`);
         showNotification('PDF generated successfully!', 'success');
-      } catch (pdfError: any) {
-        // Handle font-related errors specifically
-        if (pdfError?.message?.includes('not found in virtual file system') || 
-            pdfError?.message?.includes('.afm') ||
-            pdfError?.message?.includes('font') ||
-            pdfError?.message?.includes('Roboto')) {
-          console.error('PDF font error:', pdfError);
-          
-          // Clear Roboto fonts and try again
-          if ((pdfMake as any).fonts && (pdfMake as any).fonts.Roboto) {
-            delete (pdfMake as any).fonts.Roboto;
-          }
-          
-          try {
-            const pdfDoc = pdfMake.createPdf(docDefinition);
-            pdfDoc.download(`${documentTitle.replace(/\s+/g, '_')}.pdf`);
-            showNotification('PDF generated (using default fonts)', 'success');
-          } catch (retryError) {
-            console.error('PDF generation failed after retry:', retryError);
-            showNotification('PDF generation failed. Please try again.', 'error');
-          }
-        } else {
-          throw pdfError; // Re-throw non-font errors
-        }
-      }
     } catch (error) {
       console.error('PDF generation error:', error);
       showNotification(error instanceof Error ? error.message : 'Failed to generate PDF', 'error');
@@ -2254,10 +2910,54 @@ export default function DocumentEditor() {
     if (fromSectionId === toSectionId) return;
     setSaving(true);
     try {
-      await updateSubsection(doc.id, subsectionId, { section_id: toSectionId });
-      await load();
+      await moveSubsectionSection(doc.id, subsectionId, toSectionId);
+
+      setSections((prevSections) => {
+        if (!prevSections || prevSections.length === 0) {
+          return prevSections;
+        }
+
+        let movedSubsection: DocumentSubsection | null = null;
+
+        const withoutOld = prevSections.map((section) => {
+          if (section.id !== fromSectionId || !section.subsections) {
+            return section;
+          }
+
+          const remaining = section.subsections.filter((ss) => {
+            if (ss.id === subsectionId) {
+              movedSubsection = { ...ss };
+              return false;
+            }
+            return true;
+          });
+
+          return { ...section, subsections: remaining };
+        });
+
+        if (!movedSubsection) {
+          return prevSections;
+        }
+
+        const movingSubsection: DocumentSubsection = {
+          ...(movedSubsection as DocumentSubsection),
+          section_id: toSectionId,
+        };
+
+        return withoutOld.map((section) => {
+          if (section.id !== toSectionId) {
+            return section;
+          }
+
+          const existingSubsections: DocumentSubsection[] = section.subsections ? [...section.subsections] : [];
+          const updatedSubsections = [...existingSubsections, movingSubsection];
+          return { ...section, subsections: updatedSubsections };
+        });
+      });
+
       showNotification("Subsection moved successfully", 'success');
     } catch (e: any) {
+      console.error('Error moving subsection:', e);
       showNotification(e?.message ?? "Failed to move subsection", 'error');
     } finally {
       setSaving(false);
@@ -2646,10 +3346,213 @@ export default function DocumentEditor() {
     </div>
   ) : null;
 
+  const categoryAnalysisModalElement =
+    categoryAnalysisModal.isOpen && categoryAnalysisModal.subsection ? (
+      <div
+        style={{
+          position: 'fixed',
+          top: 0,
+          left: 0,
+          right: 0,
+          bottom: 0,
+          backgroundColor: 'rgba(0, 0, 0, 0.5)',
+          display: 'flex',
+          justifyContent: 'center',
+          alignItems: 'center',
+          zIndex: 10000,
+          padding: '20px',
+        }}
+        onClick={(e) => {
+          if (e.target === e.currentTarget) {
+            closeCategoryAnalysisModal();
+          }
+        }}
+      >
+        <div
+          style={{
+            backgroundColor: '#ffffff',
+            borderRadius: '10px',
+            width: '100%',
+            maxWidth: '900px',
+            maxHeight: '90vh',
+            overflowY: 'auto',
+            padding: '24px',
+          }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              marginBottom: '16px',
+              borderBottom: '1px solid #e0e0e0',
+              paddingBottom: '12px',
+            }}
+          >
+            <div>
+              <h2 style={{ margin: 0, fontSize: '20px', fontWeight: 600 }}>
+                {categoryAnalysisModal.categoryName || 'Device Category'} Analysis
+              </h2>
+              <p style={{ margin: '4px 0 0', color: '#666666', fontSize: '14px' }}>
+                Generate and edit AI summaries to appear before and after the tables.
+              </p>
+            </div>
+            <button
+              onClick={closeCategoryAnalysisModal}
+              style={{
+                background: 'none',
+                border: 'none',
+                fontSize: '28px',
+                cursor: 'pointer',
+                color: '#666666',
+              }}
+              aria-label="Close analysis modal"
+            >
+              ×
+            </button>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              marginBottom: '16px',
+              gap: '12px',
+            }}
+          >
+            <button
+              onClick={refreshCategoryAnalysis}
+              disabled={categoryAnalysisLoading}
+              style={{
+                padding: '8px 16px',
+                backgroundColor: '#228B22',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '4px',
+                cursor: categoryAnalysisLoading ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {categoryAnalysisLoading ? 'Analyzing…' : 'Refresh Analysis'}
+            </button>
+          </div>
+
+          {categoryAnalysisError && (
+            <div
+              style={{
+                padding: '12px',
+                border: '1px solid #f5c2c7',
+                backgroundColor: '#f8d7da',
+                color: '#842029',
+                borderRadius: '6px',
+                marginBottom: '16px',
+              }}
+            >
+              {categoryAnalysisError}
+            </div>
+          )}
+
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+            <div>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: '8px' }}>Intro Paragraph</label>
+              <textarea
+                value={categoryAnalysisForm.intro}
+                onChange={(e) => handleCategoryAnalysisChange('intro', e.target.value)}
+                rows={4}
+                style={{
+                  width: '100%',
+                  border: '1px solid #d1d5db',
+                  borderRadius: '6px',
+                  padding: '10px',
+                  fontSize: '14px',
+                  lineHeight: '1.6',
+                  resize: 'vertical',
+                }}
+              />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontWeight: 600, marginBottom: '8px' }}>Conclusion Paragraph</label>
+              <textarea
+                value={categoryAnalysisForm.outro}
+                onChange={(e) => handleCategoryAnalysisChange('outro', e.target.value)}
+                rows={4}
+                style={{
+                  width: '100%',
+                  border: '1px solid #d1d5db',
+                  borderRadius: '6px',
+                  padding: '10px',
+                  fontSize: '14px',
+                  lineHeight: '1.6',
+                  resize: 'vertical',
+                }}
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'flex-end',
+              gap: '12px',
+              marginTop: '20px',
+            }}
+          >
+            <button
+              onClick={resetCategoryAnalysisForm}
+              disabled={!categoryAnalysisHasChanges || categoryAnalysisSaving}
+              style={{
+                padding: '8px 16px',
+                backgroundColor: '#e5e7eb',
+                color: '#111827',
+                border: 'none',
+                borderRadius: '4px',
+                cursor: !categoryAnalysisHasChanges || categoryAnalysisSaving ? 'not-allowed' : 'pointer',
+              }}
+            >
+              Reset
+            </button>
+            <button
+              onClick={saveCategoryAnalysis}
+              disabled={!categoryAnalysisHasChanges || categoryAnalysisSaving}
+              style={{
+                padding: '8px 16px',
+                backgroundColor: '#2563eb',
+                color: '#ffffff',
+                border: 'none',
+                borderRadius: '4px',
+                cursor: !categoryAnalysisHasChanges || categoryAnalysisSaving ? 'not-allowed' : 'pointer',
+              }}
+            >
+              {categoryAnalysisSaving ? 'Saving…' : 'Save Analysis'}
+            </button>
+          </div>
+
+          <div style={{ marginTop: '32px' }}>
+            <h3 style={{ fontSize: '16px', fontWeight: 600, marginBottom: '12px' }}>Current Data Preview</h3>
+            {categoryAnalysisModal.categoryId ? (
+              renderDeviceCategoryTable({
+                categoryId: categoryAnalysisModal.categoryId,
+                categoryName: categoryAnalysisModal.categoryName,
+                subsection: categoryAnalysisModal.subsection,
+                showAnalysisText: false,
+              })
+            ) : (
+              <div style={{ padding: '12px', border: '1px solid #e5e7eb', borderRadius: '6px' }}>
+                Device data unavailable for this category.
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    ) : null;
+
   return (
     <>
       {/* Subsection Type Selection Modal */}
       {typeof document !== 'undefined' && modalElement ? createPortal(modalElement, document.body) : null}
+      {typeof document !== 'undefined' && categoryAnalysisModalElement
+        ? createPortal(categoryAnalysisModalElement, document.body)
+        : null}
       <div className="mx-auto flex gap-3" style={{ width: '100%', display: 'flex' }}>
         {/* Document Editor - Left Side (50%) */}
         <div style={{ width: '50%', flexShrink: 0 }}>
@@ -3129,7 +4032,9 @@ export default function DocumentEditor() {
                                       if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
                                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
-                                          (ss.slug === 'bills' && bills.length > 0)) {
+                                          (ss.slug === 'bills' && bills.length > 0) ||
+                                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
                                       }
                                     }
@@ -3173,7 +4078,9 @@ export default function DocumentEditor() {
                                       if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
                                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
-                                          (ss.slug === 'bills' && bills.length > 0)) {
+                                          (ss.slug === 'bills' && bills.length > 0) ||
+                                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
                                       }
                                     }
@@ -3230,7 +4137,9 @@ export default function DocumentEditor() {
                                     if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
                                     if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                                         (ss.slug === 'tariffs' && tariffs.length > 0) ||
-                                        (ss.slug === 'bills' && bills.length > 0)) {
+                                        (ss.slug === 'bills' && bills.length > 0) ||
+                                        (ss.slug && ss.slug.startsWith('device_category_') && 
+                                         deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                       tableNum++;
                                     }
                                   }
@@ -3279,7 +4188,9 @@ export default function DocumentEditor() {
                                       if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
                                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
-                                          (ss.slug === 'bills' && bills.length > 0)) {
+                                          (ss.slug === 'bills' && bills.length > 0) ||
+                                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
                                       }
                                     }
@@ -3423,7 +4334,9 @@ export default function DocumentEditor() {
                                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
                                           (ss.slug === 'bills' && bills.length > 0) ||
-                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0)) {
+                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
                                       }
                                     }
@@ -3449,7 +4362,9 @@ export default function DocumentEditor() {
                                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
                                           (ss.slug === 'bills' && bills.length > 0) ||
-                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0)) {
+                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
                                       }
                                     }
@@ -3844,10 +4759,8 @@ export default function DocumentEditor() {
                               </div>
                             );
                           })()
-                        ) : subsection.content_html ? (
-                          <div dangerouslySetInnerHTML={{ __html: subsection.content_html }} />
                         ) : (
-                          <div>No content available</div>
+                          subsectionStrategyManager.renderViewer(subsection, {})
                         )}
                               <div style={{ textAlign: 'center', marginTop: '16px', fontSize: '1rem', fontWeight: 'bold' }}>
                                 {currentPageNumber}

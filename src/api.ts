@@ -69,6 +69,8 @@ export interface DocumentSubsection {
   slug?: string | null;
   subsection_type: SubsectionType;
   content_html: string;
+  analysis_intro?: string | null;
+  analysis_outro?: string | null;
   images: string[] | null;
   pdf_file?: string | null;
   position: number;
@@ -298,6 +300,30 @@ export async function updateSubsection(documentId: number, subsectionId: number,
     headers: { 'Content-Type': 'multipart/form-data' }
   });
   return res.data as DocumentSubsection;
+}
+
+export async function moveSubsectionSection(documentId: number, subsectionId: number, sectionId: number) {
+  const res = await api.put(`/documents/${documentId}/subsections/${subsectionId}/section`, {
+    section_id: sectionId,
+  });
+  return res.data as DocumentSubsection;
+}
+
+export async function analyzeDeviceCategoryAnalysis(documentId: number, subsectionId: number) {
+  const res = await api.post(`/documents/${documentId}/subsections/${subsectionId}/device-analysis/analyze`);
+  return res.data as { analysis: { intro: string; outro: string } };
+}
+
+export async function storeDeviceCategoryAnalysis(
+  documentId: number,
+  subsectionId: number,
+  payload: { analysis_intro: string; analysis_outro: string }
+) {
+  const res = await api.post(
+    `/documents/${documentId}/subsections/${subsectionId}/device-analysis/store`,
+    payload
+  );
+  return res.data as { subsection: DocumentSubsection };
 }
 
 export async function deleteSubsection(documentId: number, subsectionId: number) {

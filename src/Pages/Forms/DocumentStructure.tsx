@@ -84,11 +84,13 @@ export default function DocumentEditor() {
   const [newSubsectionType, setNewSubsectionType] = useState<SubsectionType>("text");
   const [newSubsectionContent, setNewSubsectionContent] = useState("");
   const [newSubsectionImages, setNewSubsectionImages] = useState<Array<{ file: File; caption?: string }>>([]);
+  const [newSubsectionImagesText, setNewSubsectionImagesText] = useState(""); // Text content before images
   const [newSubsectionPdf, setNewSubsectionPdf] = useState<File | null>(null);
   const [showSubsectionTypeModal, setShowSubsectionTypeModal] = useState(false);
   const [pendingSectionId, setPendingSectionId] = useState<number | null>(null);
   const [modalScreen, setModalScreen] = useState<'select' | 'form'>('select');
   const [selectedTypeForForm, setSelectedTypeForForm] = useState<string | null>(null);
+  const [editingSubsection, setEditingSubsection] = useState<DocumentSubsection | null>(null);
   const viewerRef = useRef<HTMLDivElement>(null);
   const billsChartRef = useRef<HTMLDivElement | null>(null);
   const electricityBalanceChartRef = useRef<HTMLDivElement | null>(null);
@@ -955,13 +957,15 @@ export default function DocumentEditor() {
 
   // Strategy manager for rendering subsections
   const subsectionStrategyManager = useMemo(() => {
+    const propertyId = report?.property_id;
     return SubsectionStrategyManager.createDefault(
       deviceCategoryMap,
       deviceCategoryTables,
       renderDeviceCategoryTable,
-      doc ? openCategoryAnalysisModal : undefined
+      doc ? openCategoryAnalysisModal : undefined,
+      propertyId
     );
-  }, [deviceCategoryMap, deviceCategoryTables, renderDeviceCategoryTable, doc, openCategoryAnalysisModal]);
+  }, [deviceCategoryMap, deviceCategoryTables, renderDeviceCategoryTable, doc, openCategoryAnalysisModal, report]);
 
   const closeCategoryAnalysisModal = useCallback(() => {
     setCategoryAnalysisModal({ isOpen: false, subsection: null });
@@ -1556,14 +1560,10 @@ export default function DocumentEditor() {
             
             if (coverImageData) {
               headerImageData = coverImageData;
-              console.log('Cover image loaded successfully, adding to PDF');
-              coverStack.push({
-                image: coverImageData,
-                fit: [200, 120],
-                alignment: 'center',
-                margin: [0, 0, 0, 30]
-              });
-              console.log('Cover image added to stack, stack length:', coverStack.length);
+              console.log('Cover image loaded successfully, will be used as header');
+              // Cover image is used as header (positioned absolutely at top)
+              // Do not add it again to coverStack to avoid duplication
+              // The header will appear on all pages including the cover page
             } else {
               console.warn('Cover image data is null after loading');
             }
@@ -1606,7 +1606,9 @@ export default function DocumentEditor() {
           margin: [0, 0, 0, 10]
         });
 
-        content.push({ stack: coverStack, margin: [0, 60, 0, 0], pageBreak: 'after' });
+        // Cover page margin adjusted to account for header (header takes ~30-40 points with margins)
+        // Top margin reduced since header is now shown on cover page
+        content.push({ stack: coverStack, margin: [0, 20, 0, 0], pageBreak: 'after' });
       }
 
       // Table of Contents - calculate page numbers for each section and subsection
@@ -1841,14 +1843,8 @@ export default function DocumentEditor() {
                 content.push({ text: '', pageBreak: 'before' });
               }
 
-              // Re-add section header for subsections after the first one in each section
-              if (!isFirstSubsectionInSection) {
-                content.push({
-                  text: `${sectionNumber}. ${section.title}`,
-                  style: 'sectionHeader',
-                  margin: [0, 0, 0, 8]
-                });
-              }
+              // Section title is only shown once at the beginning of each section (line 1826-1830)
+              // Do not repeat it for each subsection
 
               content.push({
                 text: subsectionTitle,
@@ -2230,6 +2226,27 @@ export default function DocumentEditor() {
                     margin: [0, 0, 0, 10]
                   });
                 }
+              } else if (subsection.slug && subsection.slug.startsWith('category_recommendations_')) {
+                // Handle category recommendations using strategy manager
+                const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                const initialTableCount = tables.length;
+                await subsectionStrategyManager.renderPdf(subsection, {
+                  subsection,
+                  content,
+                  tableCounter,
+                  figureCounter,
+                  tables,
+                  figures,
+                  sectionNumber,
+                  subsectionIndex,
+                  sectionIndex,
+                  sections,
+                  displayedPage,
+                  propertyId: report?.property_id,
+                });
+                // Update tableCounter based on how many tables were added
+                const tablesAdded = tables.length - initialTableCount;
+                tableCounter += tablesAdded;
               } else if (subsection.subsection_type === 'pdf') {
                 content.push({
                   text: 'PDF attachments are available in the web application.',
@@ -2301,6 +2318,11 @@ export default function DocumentEditor() {
                 }
                 
                 console.log('Processing images subsection:', subsection.id, 'Raw images:', subsection.images, 'Parsed data:', imageData);
+                
+                // Add text content before images if available
+                if (subsection.content_html) {
+                  pushHtmlContent(content, subsection.content_html);
+                }
                 
                 if (imageData.length === 0) {
                   console.warn('No images found for subsection:', subsection.id);
@@ -2541,26 +2563,35 @@ export default function DocumentEditor() {
       title: documentTitle
     },
     pageSize: 'A4',
-    pageMargins: [40, 60, 40, 60],
+    pageMargins: [40, 120, 40, 60], // Top margin set to 120px for content padding (header is positioned absolutely above this)
     header: (currentPage: number) => {
       if (!headerImageData) {
         return { text: '' };
       }
 
-      if (hasCoverPage && currentPage === 1) {
-        return { text: '' };
-      }
+      // Show header on all pages including cover page
+      // Size header to fit in normal A4 printing area (515px width with 40px margins)
+      // Using 450px width to be a bit smaller than full content width, maintaining aspect ratio
+      const headerWidth = 450;
+      // Center the header horizontally: (595 - 450) / 2 = 72.5px from left
+      const headerX = (595 - headerWidth) / 2;
+      // Add printable margin from top (40px to match page margins)
+      const headerY = 40;
 
+      // Header with absolute positioning, centered horizontally with top margin
+      // This positions it independently of page margins but respects printable area
       return {
         stack: [
           {
             image: headerImageData,
-            width: 520,
+            width: headerWidth,
             alignment: 'center',
             margin: [0, 0, 0, 0]
           }
         ],
-        margin: [40, 10, 40, 10]
+        // Absolute positioning: centered horizontally, y=40 for printable top margin
+        absolutePosition: { x: headerX, y: headerY },
+        margin: [0, 0, 0, 0]
       };
     },
     footer: (currentPage: number, pageCount: number) => {
@@ -2693,7 +2724,8 @@ export default function DocumentEditor() {
     if (!doc || !pendingSectionId) return;
     
     const selectedDeviceCategory = deviceCategories.find((category) => category.slug === selectedType);
-    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance'].includes(selectedType) || !!selectedDeviceCategory;
+    const isCategoryRecommendations = selectedType.startsWith('category_recommendations_');
+    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance'].includes(selectedType) || !!selectedDeviceCategory || isCategoryRecommendations;
     
     if (isFixedType) {
       // Add fixed subsection directly
@@ -2714,6 +2746,11 @@ export default function DocumentEditor() {
         if (selectedDeviceCategory) {
           subsectionTitle = `${selectedDeviceCategory.name} System`;
           subsectionSlug = selectedDeviceCategory.slug;
+        } else if (isCategoryRecommendations) {
+          const categoryId = parseInt(selectedType.replace('category_recommendations_', ''), 10);
+          const category = deviceCategories.find(cat => cat.id === categoryId);
+          subsectionTitle = `${category?.name || 'Category'} Recommendations`;
+          subsectionSlug = selectedType;
         }
 
         if (!subsectionTitle) {
@@ -2748,7 +2785,9 @@ export default function DocumentEditor() {
       setNewSubsectionTitle('');
       setNewSubsectionContent('');
       setNewSubsectionImages([]);
+      setNewSubsectionImagesText('');
       setNewSubsectionPdf(null);
+      setEditingSubsection(null);
       setModalScreen('form');
     }
   }
@@ -2760,7 +2799,8 @@ export default function DocumentEditor() {
       showNotification("Content is required for text subsections", 'error');
       return;
     }
-    if (newSubsectionType === 'images' && newSubsectionImages.length === 0) {
+    // Only require images when creating new, not when editing (images already exist)
+    if (newSubsectionType === 'images' && newSubsectionImages.length === 0 && !editingSubsection) {
       showNotification("At least one image is required for image subsections", 'error');
       return;
     }
@@ -2771,28 +2811,44 @@ export default function DocumentEditor() {
 
     setSaving(true);
     try {
-      await addSubsection(doc.id, {
-        section_id: pendingSectionId,
-        title: newSubsectionTitle || null,
-        subsection_type: newSubsectionType,
-        content_html: newSubsectionType === 'text' ? newSubsectionContent : '',
-        images: newSubsectionType === 'images' ? newSubsectionImages : undefined,
-        pdf_file: newSubsectionType === 'pdf' ? (newSubsectionPdf || undefined) : undefined,
-        is_published: true,
-      });
+      if (editingSubsection) {
+        // Update existing subsection
+        await updateSubsection(doc.id, editingSubsection.id, {
+          title: newSubsectionTitle || null,
+          content_html: newSubsectionType === 'text' ? newSubsectionContent : (newSubsectionType === 'images' ? newSubsectionImagesText : ''),
+          images: newSubsectionType === 'images' && newSubsectionImages.length > 0 ? newSubsectionImages : undefined,
+          pdf_file: newSubsectionType === 'pdf' ? (newSubsectionPdf || undefined) : undefined,
+        });
+        showNotification("Subsection updated successfully", 'success');
+      } else {
+        // Create new subsection
+        await addSubsection(doc.id, {
+          section_id: pendingSectionId,
+          title: newSubsectionTitle || null,
+          subsection_type: newSubsectionType,
+          content_html: newSubsectionType === 'text' ? newSubsectionContent : (newSubsectionType === 'images' ? newSubsectionImagesText : ''),
+          images: newSubsectionType === 'images' ? newSubsectionImages : undefined,
+          pdf_file: newSubsectionType === 'pdf' ? (newSubsectionPdf || undefined) : undefined,
+          is_published: true,
+        });
+        showNotification("Subsection added successfully", 'success');
+      }
+      
+      // Reset form
       setNewSubsectionSectionId(null);
       setNewSubsectionTitle("");
       setNewSubsectionContent("");
       setNewSubsectionImages([]);
+      setNewSubsectionImagesText("");
       setNewSubsectionPdf(null);
+      setEditingSubsection(null);
       setShowSubsectionTypeModal(false);
       setModalScreen('select');
       setSelectedTypeForForm(null);
       setPendingSectionId(null);
       await load();
-      showNotification("Subsection added successfully", 'success');
     } catch (e: any) {
-      showNotification(e?.message ?? "Failed to add subsection", 'error');
+      showNotification(e?.message ?? (editingSubsection ? "Failed to update subsection" : "Failed to add subsection"), 'error');
     } finally {
       setSaving(false);
     }
@@ -2819,7 +2875,7 @@ export default function DocumentEditor() {
         section_id: newSubsectionSectionId,
         title: newSubsectionTitle || null,
         subsection_type: newSubsectionType,
-        content_html: newSubsectionType === 'text' ? newSubsectionContent : '',
+        content_html: newSubsectionType === 'text' ? newSubsectionContent : (newSubsectionType === 'images' ? newSubsectionImagesText : ''),
         images: newSubsectionType === 'images' ? newSubsectionImages : undefined,
         pdf_file: newSubsectionType === 'pdf' ? (newSubsectionPdf || undefined) : undefined,
         is_published: true,
@@ -2828,6 +2884,7 @@ export default function DocumentEditor() {
       setNewSubsectionTitle("");
       setNewSubsectionContent("");
       setNewSubsectionImages([]);
+      setNewSubsectionImagesText("");
       setNewSubsectionPdf(null);
       await load();
       showNotification("Subsection added successfully", 'success');
@@ -2840,6 +2897,23 @@ export default function DocumentEditor() {
 
   async function editSubsection(subsection: DocumentSubsection) {
     if (!doc) return;
+    
+    // For images subsections, open the modal form to edit all fields
+    if (subsection.subsection_type === 'images') {
+      setEditingSubsection(subsection);
+      setPendingSectionId(subsection.section_id || null);
+      setSelectedTypeForForm(subsection.subsection_type);
+      setNewSubsectionType(subsection.subsection_type);
+      setNewSubsectionTitle(subsection.title || '');
+      setNewSubsectionImagesText(subsection.content_html || '');
+      setNewSubsectionImages([]); // Images are already stored, we'll handle updates separately
+      setNewSubsectionPdf(null);
+      setModalScreen('form');
+      setShowSubsectionTypeModal(true);
+      return;
+    }
+    
+    // For other types, use simple prompt for title
     const title = prompt("Subsection title (leave empty for none)", subsection.title ?? "") ?? subsection.title ?? "";
     setSaving(true);
     try {
@@ -2893,13 +2967,23 @@ export default function DocumentEditor() {
     const newSubsections = [...section.subsections];
     [newSubsections[currentIndex], newSubsections[newIndex]] = [newSubsections[newIndex], newSubsections[currentIndex]];
     
+    // Optimistically update the UI
+    setSections(prevSections => 
+      prevSections.map(s => 
+        s.id === sectionId 
+          ? { ...s, subsections: newSubsections }
+          : s
+      )
+    );
+    
     setSaving(true);
     try {
       await setSubsectionOrder(doc.id, newSubsections.map(s => s.id));
-      await load();
+      showNotification("Subsection reordered successfully", 'success');
     } catch (e: any) {
-      showNotification(e?.message ?? "Failed to reorder subsection", 'error');
+      // Revert optimistic update on error
       await load();
+      showNotification(e?.message ?? "Failed to reorder subsection", 'error');
     } finally {
       setSaving(false);
     }
@@ -2982,6 +3066,15 @@ export default function DocumentEditor() {
     }))
   , [deviceCategories]);
 
+  const categoryRecommendationsOptions = useMemo(() => 
+    deviceCategories.map((category) => ({
+      value: `category_recommendations_${category.id}`,
+      label: `${category.name} Recommendations (Fixed)`,
+      category: 'categoryRecommendations',
+      categoryId: category.id,
+    }))
+  , [deviceCategories]);
+
   const regularSubsectionOptions = useMemo(() => [
     { value: 'text', label: 'Text', category: 'regular' },
     { value: 'images', label: 'Images', category: 'regular' },
@@ -2991,8 +3084,9 @@ export default function DocumentEditor() {
   const subsectionTypeOptions = useMemo(() => [
     ...baseFixedSubsectionOptions,
     ...deviceCategoryOptions,
+    ...categoryRecommendationsOptions,
     ...regularSubsectionOptions,
-  ], [baseFixedSubsectionOptions, deviceCategoryOptions, regularSubsectionOptions]);
+  ], [baseFixedSubsectionOptions, deviceCategoryOptions, categoryRecommendationsOptions, regularSubsectionOptions]);
 
   // Get all used fixed type slugs from existing subsections
   const usedFixedTypes = useMemo(() => {
@@ -3177,14 +3271,16 @@ export default function DocumentEditor() {
                   setNewSubsectionTitle('');
                   setNewSubsectionContent('');
                   setNewSubsectionImages([]);
+                  setNewSubsectionImagesText('');
                   setNewSubsectionPdf(null);
+                  setEditingSubsection(null);
                 }}
                 className="px-3 py-1 bg-gray-200 hover:bg-gray-300 rounded text-sm font-medium"
               >
-                ← Back
+                &larr; Back
               </button>
               <h3 className="text-2xl font-semibold text-gray-800">
-                Add {selectedTypeForForm === 'text' ? 'Text' : selectedTypeForForm === 'images' ? 'Images' : 'PDF'} Subsection
+                {editingSubsection ? 'Edit' : 'Add'} {selectedTypeForForm === 'text' ? 'Text' : selectedTypeForForm === 'images' ? 'Images' : 'PDF'} Subsection
               </h3>
             </div>
             
@@ -3220,8 +3316,24 @@ export default function DocumentEditor() {
 
                 {newSubsectionType === 'images' && (
                   <div>
-                    <label className="block text-sm font-medium text-gray-700 mb-2">Images</label>
-                    <input
+                    <div className="mb-4">
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Text before images (optional)</label>
+                      <div 
+                        onFocus={(e) => e.stopPropagation()}
+                        onBlur={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        style={{ minHeight: '200px', position: 'relative', zIndex: 1 }}
+                      >
+                        <RichEditor
+                          value={newSubsectionImagesText}
+                          onChange={setNewSubsectionImagesText}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 mb-2">Images</label>
+                      <input
                       type="file"
                       multiple
                       accept="image/*"
@@ -3283,6 +3395,7 @@ export default function DocumentEditor() {
                         ))}
                       </div>
                     )}
+                    </div>
                   </div>
                 )}
 
@@ -3325,7 +3438,9 @@ export default function DocumentEditor() {
                   setNewSubsectionTitle('');
                   setNewSubsectionContent('');
                   setNewSubsectionImages([]);
+                  setNewSubsectionImagesText('');
                   setNewSubsectionPdf(null);
+                  setEditingSubsection(null);
                 }}
                 className="flex-1 px-4 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg transition-all duration-200 font-semibold hover:shadow-md"
               >
@@ -3655,7 +3770,7 @@ export default function DocumentEditor() {
                       case 'abbreviations':
                         return `/add-abbreviations-report/${reportId}`;
                       case 'tariffs':
-                        return `/admin/energy-sources`; // Or appropriate tariffs page
+                        return reportId ? `/tariffs?report_id=${reportId}` : `/tariffs`;
                       case 'bills':
                         return report?.property_id ? `/properties/view/${report.property_id}/ebills` : null;
                       default:
@@ -3849,30 +3964,91 @@ export default function DocumentEditor() {
 
             {newSubsectionType === 'images' && (
               <div>
-                <RichEditor
-                  value=""
-                  onChange={() => {}}
-                  onImagesSelected={(base64s) => {
-                    // Convert base64 strings to File objects
-                    const files = base64s.map((base64, idx) => {
-                      // Convert base64 to blob then to File
-                      const byteString = atob(base64.split(',')[1] || base64);
-                      const mimeString = base64.split(',')[0].match(/:(.*?);/)?.[1] || 'image/png';
-                      const ab = new ArrayBuffer(byteString.length);
-                      const ia = new Uint8Array(ab);
-                      for (let i = 0; i < byteString.length; i++) {
-                        ia[i] = byteString.charCodeAt(i);
-                      }
-                      const blob = new Blob([ab], { type: mimeString });
-                      const file = new File([blob], `image-${Date.now()}-${idx}.png`, { type: mimeString });
-                      return { file, caption: '' };
-                    });
-                    setNewSubsectionImages(prev => [...prev, ...files]);
-                  }}
-                />
-                <div className="text-sm text-gray-600 mt-2">
-                  Images captured: {newSubsectionImages.length}
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Text before images (optional)
+                  </label>
+                  <div
+                    onFocus={(e) => e.stopPropagation()}
+                    onBlur={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    style={{ minHeight: '200px', position: 'relative', zIndex: 1 }}
+                  >
+                    <RichEditor
+                      value={newSubsectionImagesText}
+                      onChange={setNewSubsectionImagesText}
+                      onImagesSelected={() => {}}
+                    />
+                  </div>
                 </div>
+                <div className="mb-4">
+                  <label className="block text-sm font-medium text-gray-700 mb-2">
+                    Upload Images
+                  </label>
+                  <input
+                    type="file"
+                    multiple
+                    accept="image/*"
+                    onChange={(e) => {
+                      const files = Array.from(e.target.files || []);
+                      // Add new files with empty captions
+                      const newImages = files.map(file => ({ file, caption: '' }));
+                      setNewSubsectionImages(prev => [...prev, ...newImages]);
+                      // Reset the input so the same file can be selected again if needed
+                      e.target.value = '';
+                    }}
+                    className="w-full px-3 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  />
+                </div>
+                {newSubsectionImages.length > 0 && (
+                  <div className="mt-4 space-y-4">
+                    <div className="text-sm font-medium text-gray-700">
+                      {newSubsectionImages.length} image(s) selected:
+                    </div>
+                    {newSubsectionImages.map((imageData, idx) => (
+                      <div key={idx} className="border border-gray-300 rounded-lg p-4 bg-gray-50">
+                        <div className="flex items-start gap-4">
+                          <div className="flex-shrink-0">
+                            <img
+                              src={URL.createObjectURL(imageData.file)}
+                              alt={`Preview ${idx + 1}`}
+                              className="w-24 h-24 object-cover rounded border border-gray-300"
+                            />
+                          </div>
+                          <div className="flex-1">
+                            <div className="text-sm font-medium text-gray-700 mb-2">
+                              {imageData.file.name}
+                            </div>
+                            <label className="block text-xs text-gray-600 mb-1">
+                              Caption (optional):
+                            </label>
+                            <input
+                              type="text"
+                              value={imageData.caption || ''}
+                              onChange={(e) => {
+                                const updated = [...newSubsectionImages];
+                                updated[idx] = { ...updated[idx], caption: e.target.value };
+                                setNewSubsectionImages(updated);
+                              }}
+                              placeholder="Enter caption for this image..."
+                              className="w-full px-2 py-1 text-sm border border-gray-300 rounded focus:outline-none focus:ring-1 focus:ring-blue-500"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewSubsectionImages(prev => prev.filter((_, i) => i !== idx));
+                            }}
+                            className="text-red-600 hover:text-red-800 text-sm font-medium"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -3908,6 +4084,7 @@ export default function DocumentEditor() {
                       setNewSubsectionTitle('');
                       setNewSubsectionContent('');
                       setNewSubsectionImages([]);
+                      setNewSubsectionImagesText('');
                       setNewSubsectionPdf(null);
                     }}
                     className="px-4 py-2 bg-gray-200 rounded hover:bg-gray-300"
@@ -4654,13 +4831,42 @@ export default function DocumentEditor() {
                             console.log('Final imageData:', imageData);
                             
                             if (imageData.length === 0) {
-                              return <div style={{ padding: '16px', border: '1px solid red', backgroundColor: '#ffe6e6' }}>No images available for this subsection. (Debug: subsection_type={String(subsection.subsection_type)}, images={JSON.stringify(subsection.images)}, slug={subsection.slug})</div>;
+                              // Show text if available, even if no images
+                              if (subsection.content_html) {
+                                return (
+                                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                    <div 
+                                      style={{ marginBottom: '16px' }}
+                                      dangerouslySetInnerHTML={{ __html: subsection.content_html }}
+                                    />
+                                    <div style={{ padding: '16px', border: '1px solid #e5e7eb', backgroundColor: '#f9fafb', borderRadius: '4px' }}>
+                                      No images available for this subsection.
+                                    </div>
+                                  </div>
+                                );
+                              }
+                              return (
+                                <div style={{ padding: '16px', border: '1px solid red', backgroundColor: '#ffe6e6' }}>
+                                  No images available for this subsection. (Debug: subsection_type={String(subsection.subsection_type)}, images={JSON.stringify(subsection.images)}, slug={subsection.slug})
+                                </div>
+                              );
                             }
                             
                             // Construct full URLs for images - use same logic as loadImageAsDataUrl
                             const baseUrl = (import.meta as any).env?.VITE_API_BASE_URL || 'http://localhost:8000';
                             return (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                                {/* Display text content (content_html) BEFORE images if available */}
+                                {subsection.content_html && (
+                                  <div 
+                                    style={{ 
+                                      marginBottom: imageData.length > 0 ? '16px' : '0',
+                                      padding: '0 20px'
+                                    }}
+                                    dangerouslySetInnerHTML={{ __html: subsection.content_html }}
+                                  />
+                                )}
+                                {/* Display images after the text content */}
                                 {imageData.map((imageItem, idx) => {
                                   // Use base64 if available, otherwise use path
                                   const imageUrl = imageItem.base64 || imageItem.path || '';

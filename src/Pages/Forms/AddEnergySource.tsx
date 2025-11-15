@@ -2,7 +2,7 @@
 import React from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useNavigate } from 'react-router-dom';
-import api from '../../api/api';
+import { api } from '../../api';
 
 interface EnergySourceFormInputs {
   name: string;

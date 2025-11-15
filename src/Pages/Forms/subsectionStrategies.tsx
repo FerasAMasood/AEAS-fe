@@ -265,6 +265,400 @@ export class PdfSubsectionStrategy implements SubsectionRenderStrategy {
   }
 }
 
+// Category Recommendations Strategy
+export class CategoryRecommendationsStrategy implements SubsectionRenderStrategy {
+  constructor(
+    private propertyId?: number,
+    private deviceCategoryMap?: Map<string, { id: number; name: string }>
+  ) {}
+
+  canHandle(subsection: DocumentSubsection): boolean {
+    return !!subsection.slug && subsection.slug.startsWith('category_recommendations_');
+  }
+
+  renderViewer(props: SubsectionRenderProps): React.ReactNode {
+    const { subsection } = props;
+    if (!subsection || !subsection.slug) return null;
+    
+    const categoryId = parseInt(subsection.slug.replace('category_recommendations_', ''), 10);
+    const category = this.deviceCategoryMap?.get(`device_category_${categoryId}`);
+    
+    if (!category) return <div>Category not found</div>;
+    
+    return (
+      <div style={{ padding: '12px', border: '1px solid #e5e7eb', borderRadius: '6px' }}>
+        <p><strong>{category.name} Recommendations</strong></p>
+        <p style={{ color: '#666', fontSize: '14px', marginTop: '8px' }}>
+          Recommendations will be displayed in the PDF. Use the "Generate Recommendations" button in the property view to create recommendations.
+        </p>
+      </div>
+    );
+  }
+
+  async renderPdf(props: SubsectionPdfProps): Promise<void> {
+    const {
+      subsection,
+      content,
+      tableCounter: currentTableCounter,
+      tables,
+      sectionNumber,
+      subsectionIndex,
+      displayedPage,
+      propertyId,
+    } = props;
+
+    if (!subsection.slug || !propertyId) {
+      content.push({
+        text: 'Recommendations data not available.',
+        style: 'infoText',
+        margin: [0, 0, 0, 10]
+      });
+      return;
+    }
+
+    const categoryId = parseInt(subsection.slug.replace('category_recommendations_', ''), 10);
+    
+    // Fetch saved recommendations
+    let recommendationsData: any = null;
+    try {
+      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
+        method: 'GET',
+        headers: {
+          'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,
+          'Content-Type': 'application/json',
+        },
+      });
+      if (response.ok) {
+        const data = await response.json();
+        recommendationsData = data.recommendations_data;
+      }
+    } catch (error) {
+      console.error('Error fetching recommendations:', error);
+    }
+
+    if (!recommendationsData) {
+      content.push({
+        text: 'No recommendations available for this category.',
+        style: 'infoText',
+        margin: [0, 0, 0, 10]
+      });
+      return;
+    }
+
+    let tableCounter = currentTableCounter;
+
+    // 1. Summary
+    if (recommendationsData.summary_paragraph) {
+      content.push({
+        text: 'Summary',
+        style: 'subsectionTitle',
+        margin: [0, 0, 0, 8],
+        fontSize: 14,
+        bold: true
+      });
+      content.push({
+        text: recommendationsData.summary_paragraph,
+        style: 'bodyText',
+        margin: [0, 0, 0, 12],
+        alignment: 'left'
+      });
+    }
+
+    // 2. Replacements
+    if (recommendationsData.efficient_replacements && recommendationsData.efficient_replacements.length > 0) {
+      content.push({
+        text: 'Efficient Replacements',
+        style: 'subsectionTitle',
+        margin: [0, 12, 0, 8],
+        fontSize: 14,
+        bold: true
+      });
+
+      recommendationsData.efficient_replacements.forEach((replacement: any, idx: number) => {
+        if (replacement.summary) {
+          content.push({
+            text: replacement.summary,
+            style: 'bodyText',
+            margin: [0, 0, 0, 8],
+            alignment: 'left'
+          });
+        }
+
+        // Add replacement table
+        tableCounter++;
+        tables.push({
+          tableNumber: tableCounter,
+          description: `${replacement.old_type} Replacement Analysis`,
+          sectionNumber,
+          subsectionNumber: subsectionIndex + 1,
+          page: displayedPage
+        });
+
+        content.push({
+          text: `Table ${tableCounter}: ${replacement.old_type} Replacement Analysis`,
+          style: 'tableCaption',
+          margin: [0, 8, 0, 6],
+          fontSize: 12
+        });
+
+        const replacementTable = {
+          table: {
+            widths: ['*', '*', '*', '*'],
+            body: [
+              [
+                { text: 'Value', style: 'tableHeader', bold: true },
+                { text: 'Unit', style: 'tableHeader', bold: true },
+                { text: replacement.old_type, style: 'tableHeader', bold: true },
+                { text: replacement.new_type, style: 'tableHeader', bold: true }
+              ],
+              [
+                { text: 'Consumption', rowSpan: 2 },
+                { text: 'kWh/year' },
+                { text: replacement.old_consumption_kwh?.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) || '0' },
+                { text: replacement.new_consumption_kwh?.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) || '0' }
+              ],
+              [
+                {},
+                { text: 'NIS/year' },
+                { text: replacement.old_cost_nis?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0' },
+                { text: replacement.new_cost_nis?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0' }
+              ],
+              [
+                { text: 'Saving', rowSpan: 2 },
+                { text: 'kWh/year' },
+                { text: replacement.savings_kwh?.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) || '0' },
+                { text: '' }
+              ],
+              [
+                {},
+                { text: 'NIS/year' },
+                { text: replacement.savings_nis?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0' },
+                { text: '' }
+              ]
+            ]
+          },
+          layout: 'lightHorizontalLines',
+          margin: [0, 0, 0, 12]
+        };
+
+        // Add investment row if available
+        const investments = recommendationsData.replacement_investments || {};
+        const investment = investments[idx];
+        if (investment && investment > 0) {
+          const annualSavings = replacement.savings_nis || 0;
+          const spbp = investment / annualSavings;
+          const ror = (annualSavings / investment) * 100;
+          const discountRate = 0.05;
+          const projectLifetime = 10;
+          const presentWorthFactor = (1 - Math.pow(1 + discountRate, -projectLifetime)) / discountRate;
+          const pw = (annualSavings * presentWorthFactor) - investment;
+
+          replacementTable.table.body.push(
+            [
+              { text: 'Investment', colSpan: 2 } as any,
+              {},
+              { text: investment.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) },
+              { text: '' }
+            ],
+            [
+              { text: 'SPBP', colSpan: 2 } as any,
+              {},
+              { text: spbp.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' Year' },
+              { text: '' }
+            ],
+            [
+              { text: 'PW', colSpan: 2 } as any,
+              {},
+              { text: pw.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' NIS' },
+              { text: '' }
+            ],
+            [
+              { text: 'RoR', colSpan: 2 } as any,
+              {},
+              { text: ror.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + '%' },
+              { text: '' }
+            ]
+          );
+        }
+
+        content.push(replacementTable);
+      });
+    }
+
+    // 3. Reductions (Delamping)
+    if (recommendationsData.unnecessary_devices && recommendationsData.unnecessary_devices.length > 0) {
+      content.push({
+        text: 'Device Reductions',
+        style: 'subsectionTitle',
+        margin: [0, 12, 0, 8],
+        fontSize: 14,
+        bold: true
+      });
+
+      recommendationsData.unnecessary_devices.forEach((item: any, itemIdx: number) => {
+        if (item.summary) {
+          content.push({
+            text: item.summary,
+            style: 'bodyText',
+            margin: [0, 0, 0, 8],
+            alignment: 'left'
+          });
+        }
+
+        if (item.delamping_data && item.delamping_data.length > 0) {
+          tableCounter++;
+          tables.push({
+            tableNumber: tableCounter,
+            description: 'List of rooms to be delamped with delamping percentage',
+            sectionNumber,
+            subsectionNumber: subsectionIndex + 1,
+            page: displayedPage
+          });
+
+          content.push({
+            text: `Table ${tableCounter}: List of rooms to be delamped with delamping percentage`,
+            style: 'tableCaption',
+            margin: [0, 8, 0, 6],
+            fontSize: 12
+          });
+
+          const totalConsumption = item.delamping_data.reduce((sum: number, r: any) => sum + (r.consumption_kwh_year || 0), 0);
+          const totalSaving = item.delamping_data.reduce((sum: number, r: any) => sum + (r.delamping_saving_kwh || 0), 0);
+
+          const delampingTableBody: any[] = [
+            [
+              { text: 'Room Name', style: 'tableHeader', bold: true },
+              { text: 'Lux', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Target Lux', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'LED', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Fluorescent', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'LED Watt', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Fluorescent Watt', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Operation Time (h/year)', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Consumption (KWh/Year)', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Delamping Fix%', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Delamping Saving', style: 'tableHeader', bold: true, alignment: 'center' }
+            ]
+          ];
+
+          item.delamping_data.forEach((room: any) => {
+            delampingTableBody.push([
+              { text: room.room_name || '-' },
+              { text: room.lux !== null && room.lux !== undefined ? room.lux.toString() : '-', alignment: 'center' },
+              { text: room.target_lux !== null && room.target_lux !== undefined ? room.target_lux.toString() : '-', alignment: 'center' },
+              { text: room.led_count?.toString() || '0', alignment: 'center' },
+              { text: room.fluorescent_count?.toString() || '0', alignment: 'center' },
+              { text: room.led_watt?.toString() || '-', alignment: 'center' },
+              { text: room.fluorescent_watt?.toString() || '-', alignment: 'center' },
+              { text: room.operation_time?.toString() || '-', alignment: 'center' },
+              { text: room.consumption_kwh_year?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0', alignment: 'center' },
+              { text: room.delamping_fix_percent ? `${room.delamping_fix_percent}%` : '-', alignment: 'center' },
+              { text: room.delamping_saving_kwh?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0', alignment: 'center' }
+            ]);
+          });
+
+          // Add total row
+          delampingTableBody.push([
+            { text: 'Total', colSpan: 8, bold: true } as any,
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            { text: totalConsumption.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), alignment: 'center', bold: true },
+            { text: '', alignment: 'center' },
+            { text: totalSaving.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }), alignment: 'center', bold: true }
+          ]);
+
+          content.push({
+            table: {
+              widths: ['*', 40, 50, 40, 50, 50, 60, 60, 70, 50, 60],
+              body: delampingTableBody
+            },
+            layout: 'lightHorizontalLines',
+            margin: [0, 0, 0, 12],
+            fontSize: 9
+          });
+        }
+      });
+    }
+
+    // 4. Fixes
+    if (recommendationsData.necessary_fixes && recommendationsData.necessary_fixes.length > 0) {
+      content.push({
+        text: 'Necessary Fixes',
+        style: 'subsectionTitle',
+        margin: [0, 12, 0, 8],
+        fontSize: 14,
+        bold: true
+      });
+
+      recommendationsData.necessary_fixes.forEach((fixGroup: any, groupIdx: number) => {
+        if (fixGroup.summary) {
+          content.push({
+            text: fixGroup.summary,
+            style: 'bodyText',
+            margin: [0, 0, 0, 8],
+            alignment: 'left'
+          });
+        }
+
+        if (fixGroup.fixes_data && fixGroup.fixes_data.length > 0) {
+          tableCounter++;
+          tables.push({
+            tableNumber: tableCounter,
+            description: 'Necessary fixes grouped by description',
+            sectionNumber,
+            subsectionNumber: subsectionIndex + 1,
+            page: displayedPage
+          });
+
+          content.push({
+            text: `Table ${tableCounter}: Necessary fixes grouped by description`,
+            style: 'tableCaption',
+            margin: [0, 8, 0, 6],
+            fontSize: 12
+          });
+
+          const fixesTableBody: any[] = [
+            [
+              { text: 'Description', style: 'tableHeader', bold: true },
+              { text: 'Device Name', style: 'tableHeader', bold: true },
+              { text: 'Issue', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Quantity', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Power (W)', style: 'tableHeader', bold: true, alignment: 'center' },
+              { text: 'Notes', style: 'tableHeader', bold: true }
+            ]
+          ];
+
+          fixGroup.fixes_data.forEach((fix: any) => {
+            fixesTableBody.push([
+              { text: fix.description || '-' },
+              { text: fix.device_name || '-' },
+              { text: fix.issue || '-', alignment: 'center' },
+              { text: fix.quantity?.toString() || '-', alignment: 'center' },
+              { text: fix.power?.toString() || '-', alignment: 'center' },
+              { text: fix.notes || '-' }
+            ]);
+          });
+
+          content.push({
+            table: {
+              widths: ['*', '*', '*', 60, 60, '*'],
+              body: fixesTableBody
+            },
+            layout: 'lightHorizontalLines',
+            margin: [0, 0, 0, 12],
+            fontSize: 10
+          });
+        }
+      });
+    }
+  }
+}
+
 // Strategy Manager - Factory pattern to get the right strategy
 export class SubsectionStrategyManager {
   private strategies: SubsectionRenderStrategy[] = [];
@@ -300,7 +694,8 @@ export class SubsectionStrategyManager {
     deviceCategoryMap: Map<string, { id: number; name: string }>,
     deviceCategoryTables: Record<number, any>,
     renderDeviceCategoryTable: (props: any) => React.ReactNode,
-    openCategoryAnalysisModal?: (subsection: DocumentSubsection, categoryId: number, categoryName: string) => void
+    openCategoryAnalysisModal?: (subsection: DocumentSubsection, categoryId: number, categoryName: string) => void,
+    propertyId?: number
   ): SubsectionStrategyManager {
     const strategies: SubsectionRenderStrategy[] = [
       // Device categories should be checked before HTML content
@@ -310,6 +705,7 @@ export class SubsectionStrategyManager {
         renderDeviceCategoryTable,
         openCategoryAnalysisModal
       ),
+      new CategoryRecommendationsStrategy(propertyId, deviceCategoryMap),
       new HtmlContentStrategy(),
       new PdfSubsectionStrategy(),
       new ImageSubsectionStrategy(),

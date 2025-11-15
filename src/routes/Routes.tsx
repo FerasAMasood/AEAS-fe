@@ -27,6 +27,10 @@ import AddEbillForm from '../Pages/Forms/AddEbillForm';
 import EditEbillForm from '../Pages/Forms/EditEbillForm';
 import BulkEbillForm from '../Pages/Forms/BulkEbillForm';
 import PropertyEbillsView from '../Pages/ViewPages/PropertyEbillsView';
+import TariffsList from '../Pages/ListPages/TariffsList';
+import AddTariffForm from '../Pages/Forms/AddTariffForm';
+import EditTariffForm from '../Pages/Forms/EditTariffForm';
+import BulkTariffForm from '../Pages/Forms/BulkTariffForm';
 import DeviceView from '../Pages/ViewPages/DeviceView';
 import AbbreviationView from '../Pages/ViewPages/AbbreviationView';
 import PropertyTypeView from '../Pages/ViewPages/PropertyTypeView';
@@ -76,6 +80,7 @@ const Routes: React.FC = () => (
         <Route path="/list-reports/" element={<ProtectedRoute><ReportsList/></ProtectedRoute>} />
         
         <Route path="/admin/energy-sources" element={<ProtectedRoute><ManageEnergySources /></ProtectedRoute>} />
+        <Route path="/admin/energy-sources/add" element={<ProtectedRoute><AddEnergySource /></ProtectedRoute>} />
         <Route path="/admin/manage-users" element={<ProtectedRoute><ManageUsers /></ProtectedRoute>} />
         <Route path="/reports/report-builder/:report_id?" element={<ProtectedRoute><DocumentStructure /></ProtectedRoute>} />
         
@@ -84,6 +89,12 @@ const Routes: React.FC = () => (
         <Route path="/ebills/add" element={<ProtectedRoute><AddEbillForm /></ProtectedRoute>} />
         <Route path="/ebills/edit/:id" element={<ProtectedRoute><EditEbillForm /></ProtectedRoute>} />
         <Route path="/ebills/bulk" element={<ProtectedRoute><BulkEbillForm /></ProtectedRoute>} />
+
+        {/* Tariffs Routes */}
+        <Route path="/tariffs" element={<ProtectedRoute><TariffsList /></ProtectedRoute>} />
+        <Route path="/tariffs/add" element={<ProtectedRoute><AddTariffForm /></ProtectedRoute>} />
+        <Route path="/tariffs/edit/:id" element={<ProtectedRoute><EditTariffForm /></ProtectedRoute>} />
+        <Route path="/tariffs/bulk" element={<ProtectedRoute><BulkTariffForm /></ProtectedRoute>} />
 
 
           {/* <Route path="/documents" element={<DocumentsList />} /> */}

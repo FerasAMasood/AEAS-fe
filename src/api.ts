@@ -346,3 +346,52 @@ export async function fetchDocumentHtml(documentId: number) {
   const res = await api.get(`/documents/${documentId}/html`, { responseType: "text" });
   return res.data as string;
 }
+
+// ---- Tariffs
+export interface Tariff {
+  id: number;
+  report_id: number;
+  source_id: number;
+  unit_cost: number;
+  created_at?: string;
+  updated_at?: string;
+  source?: {
+    id: number;
+    name: string;
+    unit: string;
+  };
+  report?: {
+    id: number;
+    report_title: string;
+  };
+}
+
+export async function listTariffs(reportId?: number) {
+  const params = reportId ? { report_id: reportId } : {};
+  const res = await api.get('/tariffs', { params });
+  return res.data as Tariff[];
+}
+
+export async function fetchTariff(id: number) {
+  const res = await api.get(`/tariffs/${id}`);
+  return res.data as Tariff;
+}
+
+export async function createTariff(payload: { report_id: number; source_id: number; unit_cost: number }) {
+  const res = await api.post('/tariffs', payload);
+  return res.data as Tariff;
+}
+
+export async function updateTariff(id: number, payload: Partial<Pick<Tariff, 'report_id' | 'source_id' | 'unit_cost'>>) {
+  const res = await api.put(`/tariffs/${id}`, payload);
+  return res.data as Tariff;
+}
+
+export async function deleteTariff(id: number) {
+  await api.delete(`/tariffs/${id}`);
+}
+
+export async function bulkStoreTariffs(payload: { report_id: number; tariffs: Array<{ source_id: number; unit_cost: number }> }) {
+  const res = await api.post('/tariffs-bulk', payload);
+  return res.data;
+}

@@ -25,6 +25,9 @@ const AdminPage = () => {
           <Link to="/admin/templates">Manage Templates</Link>
         </li>
         <li>
+          <Link to="/admin/energy-sources">Manage Energy Sources</Link>
+        </li>
+        <li>
           <Link to="/admin/manage-users">Manage Users</Link>
         </li>
       </ul>

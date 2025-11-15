@@ -1,5 +1,5 @@
 // src/components/RichEditor.tsx
-import { useRef } from "react";
+import { useRef, useEffect, useState } from "react";
 import ReactQuill from "react-quill";
 import 'react-quill/dist/quill.snow.css';
 
@@ -11,6 +11,12 @@ export default function RichEditor({
   onImagesSelected?: (base64s: string[]) => void;
 }) {
   const quillRef = useRef<ReactQuill>(null);
+  const lastExternalValueRef = useRef<string>(value || '');
+  const isInternalChangeRef = useRef(false);
+  const isMountedRef = useRef(false);
+  // Use state for the value ReactQuill sees - only update when syncing from external changes
+  // Ensure it's always a string, never undefined or null
+  const [editorValue, setEditorValue] = useState<string>(value || '');
 
   const handleImageUpload = () => {
     const input = document.createElement("input");
@@ -48,12 +54,92 @@ export default function RichEditor({
     },
   };
 
+  // Initialize on mount
+  useEffect(() => {
+    isMountedRef.current = true;
+    const initialValue = value || '';
+    lastExternalValueRef.current = initialValue;
+    setEditorValue(initialValue);
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  // Handle onChange - update parent state but DON'T update editorValue state
+  // This prevents ReactQuill from resetting when user types
+  // ReactQuill manages its own internal state, so we don't need to update editorValue
+  const handleChange = (content: string) => {
+    if (!isMountedRef.current) return;
+    isInternalChangeRef.current = true;
+    const normalizedContent = content || '';
+    lastExternalValueRef.current = normalizedContent;
+    onChange(normalizedContent);
+    // DO NOT update editorValue here - let ReactQuill manage its own state
+    // This prevents ReactQuill from resetting on every keystroke
+    // Reset flag after state update
+    setTimeout(() => {
+      isInternalChangeRef.current = false;
+    }, 0);
+  };
+
+  // Sync with external value changes (e.g., when editing existing subsection)
+  // Only update if the value prop changed from outside (not from our own onChange)
+  useEffect(() => {
+    if (!isMountedRef.current) return;
+    
+    // Skip if this is from our own onChange
+    if (isInternalChangeRef.current) return;
+    
+    // Only update if the value prop changed from outside
+    const normalizedValue = value || '';
+    if (normalizedValue !== lastExternalValueRef.current) {
+      // Update the editor directly instead of updating state
+      // This avoids ReactQuill's componentDidUpdate delta comparison issues
+      if (quillRef.current) {
+        const editor = quillRef.current.getEditor();
+        const currentContent = editor.root.innerHTML || '';
+        // Only update if actually different (normalize for comparison)
+        const normalizedCurrent = currentContent.replace(/\s+/g, ' ').trim();
+        const normalizedValueForCompare = normalizedValue.replace(/\s+/g, ' ').trim();
+        
+        if (normalizedCurrent !== normalizedValueForCompare) {
+          const selection = editor.getSelection();
+          // Use a small delay to ensure editor is ready
+          setTimeout(() => {
+            if (quillRef.current && isMountedRef.current) {
+              const e = quillRef.current.getEditor();
+              try {
+                e.clipboard.dangerouslyPasteHTML(normalizedValue);
+                // Restore selection if it existed
+                if (selection) {
+                  try {
+                    e.setSelection(selection);
+                  } catch (err) {
+                    // Selection might be invalid, ignore
+                  }
+                }
+              } catch (err) {
+                // If paste fails, try updating the state as fallback
+                console.warn('Failed to update editor directly, using state update:', err);
+                setEditorValue(normalizedValue);
+              }
+            }
+          }, 10);
+        }
+      } else {
+        // Editor not ready yet, update state so it will be set when editor mounts
+        setEditorValue(normalizedValue);
+      }
+      lastExternalValueRef.current = normalizedValue;
+    }
+  }, [value]);
+
   return (
     <ReactQuill
       ref={quillRef}
       theme="snow"
-      value={value}
-      onChange={onChange}
+      value={editorValue}
+      onChange={handleChange}
       modules={modules}
       placeholder=""
       className="bg-white"

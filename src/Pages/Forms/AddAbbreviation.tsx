@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useNavigate, useParams } from 'react-router-dom';
 import { getAuthHeaders } from '../../utils/auth';
+import { getApiUrl } from '../../utils/apiConfig';
 
 interface AbbreviationFormInputs {
   abbreviation: string;
@@ -22,7 +23,7 @@ const AddAbbreviation: React.FC = () => {
   useEffect(() => {
     if (isEditMode && id) {
       setLoadingData(true);
-      fetch(`http://localhost:8000/api/abbreviations/${id}`, {
+      fetch(`${getApiUrl()}/abbreviations/${id}`, {
         method: 'GET',
         headers: getAuthHeaders(),
       })
@@ -53,8 +54,8 @@ const AddAbbreviation: React.FC = () => {
 
     try {
       const url = isEditMode 
-        ? `http://localhost:8000/api/abbreviations/${id}`
-        : 'http://localhost:8000/api/abbreviations';
+        ? `${getApiUrl()}/abbreviations/${id}`
+        : `${getApiUrl()}/abbreviations`;
       const method = isEditMode ? 'PUT' : 'POST';
 
       const response = await fetch(url, {

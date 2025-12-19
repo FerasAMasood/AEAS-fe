@@ -4,6 +4,7 @@ import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { getAuthHeaders } from '../../utils/auth';
 import { useNotification } from '../../contexts/NotificationContext';
+import { getApiUrl } from '../../utils/apiConfig';
 
 interface SummaryFormProps {}
 
@@ -38,7 +39,7 @@ Walk-through and data collections wereas performed to count the area of the buil
     const loadSummary = async () => {
       try {
         // First, try to find summary by report_id
-        const response = await fetch(`http://localhost:8000/api/report-summaries?report_id=${reportId}`, {
+        const response = await fetch(`${getApiUrl()}/report-summaries?report_id=${reportId}`, {
           method: "GET",
           headers: getAuthHeaders(),
         });
@@ -86,8 +87,8 @@ Walk-through and data collections wereas performed to count the area of the buil
     
     try {
       const url = summaryId 
-        ? `http://localhost:8000/api/report-summaries/${summaryId}`
-        : 'http://localhost:8000/api/report-summaries';
+        ? `${getApiUrl()}/report-summaries/${summaryId}`
+        : `${getApiUrl()}/report-summaries`;
       const method = summaryId ? 'PUT' : 'POST';
       
       const response = await fetch(url, {

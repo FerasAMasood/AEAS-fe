@@ -2,9 +2,10 @@ import React from "react";
 import { useQuery } from "react-query";
 import { getAuthHeaders } from "../utils/auth";
 import PageTitle from "../Components/PageTitle";
+import { getApiUrl } from "../utils/apiConfig";
 
 const fetchData = async (endPoint: string) => {
-  const response = await fetch(`http://localhost:8000/api/${endPoint}`, {
+  const response = await fetch(`${getApiUrl()}/${endPoint}`, {
     method: "GET",
     headers: getAuthHeaders(),
   });

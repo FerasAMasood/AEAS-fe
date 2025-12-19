@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { getAuthHeaders } from "../../utils/auth";
 import { useNotification } from "../../contexts/NotificationContext";
+import { getApiUrl } from "../../utils/apiConfig";
 import "../ListPages/list-pages.css";
 
 // Add inline styles to ensure page doesn't overflow
@@ -44,7 +45,7 @@ const ManageUsers: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch("http://localhost:8000/api/users", {
+      const response = await fetch(`${getApiUrl()}/users`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -90,7 +91,7 @@ const ManageUsers: React.FC = () => {
     if (!window.confirm("Are you sure you want to delete this user?")) return;
 
     try {
-      const response = await fetch(`http://localhost:8000/api/users/${userId}`, {
+      const response = await fetch(`${getApiUrl()}/users/${userId}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -114,8 +115,8 @@ const ManageUsers: React.FC = () => {
 
     try {
       const url = editingUser
-        ? `http://localhost:8000/api/users/${editingUser.id}`
-        : "http://localhost:8000/api/users";
+        ? `${getApiUrl()}/users/${editingUser.id}`
+        : `${getApiUrl()}/users`;
       const method = editingUser ? "PUT" : "POST";
 
       const payload: any = {

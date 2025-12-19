@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, ReactNode } from "react";
+import { getApiUrl } from "../utils/apiConfig";
 
 interface User {
   id: number;
@@ -55,7 +56,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const login = async (email: string, password: string) => {
     try {
-      const response = await fetch("http://localhost:8000/api/login", {
+      const response = await fetch(`${getApiUrl()}/login`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -84,7 +85,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
 
   const register = async (name: string, email: string, password: string, password_confirmation: string) => {
     try {
-      const response = await fetch("http://localhost:8000/api/register", {
+      const response = await fetch(`${getApiUrl()}/register`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -118,7 +119,7 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   const logout = async () => {
     try {
       if (token) {
-        await fetch("http://localhost:8000/api/logout", {
+        await fetch(`${getApiUrl()}/logout`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${token}`,

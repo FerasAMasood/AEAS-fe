@@ -4,6 +4,7 @@ import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { getAuthHeaders } from '../../utils/auth';
 import { useNotification } from '../../contexts/NotificationContext';
+import { getApiUrl } from '../../utils/apiConfig';
 
 interface IntroductionFormProps {}
 const IntroductionForm: React.FC<IntroductionFormProps> = () => {
@@ -34,7 +35,7 @@ After completing the data collection, the analysis of the electricity bills bega
     const loadData = async () => {
       try {
         // Load report data first
-        const reportResponse = await fetch(`http://localhost:8000/api/reports/${reportId}`, {
+        const reportResponse = await fetch(`${getApiUrl()}/reports/${reportId}`, {
           method: "GET",
           headers: getAuthHeaders(),
         });
@@ -46,7 +47,7 @@ After completing the data collection, the analysis of the electricity bills bega
           filledData = filledData.replace('[auditor_name]', reportData.auditor_name || '[auditor_name]');
           
           // Try to load existing introduction
-          const introResponse = await fetch(`http://localhost:8000/api/report-introductions/${reportId}`, {
+          const introResponse = await fetch(`${getApiUrl()}/report-introductions/${reportId}`, {
             method: "GET",
             headers: getAuthHeaders(),
           });
@@ -92,8 +93,8 @@ After completing the data collection, the analysis of the electricity bills bega
     
     try {
       const url = introductionId
-        ? `http://localhost:8000/api/report-introductions/${introductionId}`
-        : 'http://localhost:8000/api/report-introductions';
+        ? `${getApiUrl()}/report-introductions/${introductionId}`
+        : `${getApiUrl()}/report-introductions`;
       const method = introductionId ? 'PUT' : 'POST';
       
       const response = await fetch(url, {

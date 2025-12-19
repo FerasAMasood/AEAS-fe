@@ -5,6 +5,7 @@ import { MdAdd } from "react-icons/md";
 import ListWrapper from "../../Components/ListWrapper.tsx/ListWrapper";
 import ActionRow from "../../Components/ActionRow/ActionRow";
 import PageTitle from "../../Components/PageTitle";
+import { getApiUrl } from "../../utils/apiConfig";
 
 export type Property = {
   id: string;
@@ -16,7 +17,7 @@ export type Property = {
 const getColumns = () => {
   const columnHelper = createColumnHelper<Property>();
   const handleGeneratePdf = (reportId: number) => {
-    window.open(`http://localhost:8000/api/report-pdf/${reportId}`, '_blank'); // Change URL as needed for your Laravel setup
+    window.open(`${getApiUrl()}/report-pdf/${reportId}`, '_blank');
 };
   return [
     columnHelper.accessor("id", {

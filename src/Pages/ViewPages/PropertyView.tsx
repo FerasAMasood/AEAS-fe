@@ -6,6 +6,7 @@ import { getAuthHeaders } from "../../utils/auth";
 import { useNotification } from "../../contexts/NotificationContext";
 import PageTitle from "../../Components/PageTitle";
 import { api } from "../../api";
+import { getApiUrl } from "../../utils/apiConfig";
 
 const PropertyView = ()=>{
     const { id } = useParams<{ id: string }>();
@@ -34,7 +35,7 @@ const PropertyView = ()=>{
         setLoading(true);
         setError(null);
         
-        fetch(`http://localhost:8000/api/properties/${id}`, {
+        fetch(`${getApiUrl()}/properties/${id}`, {
             method: "GET",
             headers: getAuthHeaders(),
         })

@@ -5,6 +5,7 @@ import { useQuery } from "react-query";
 import { fetchData } from "../api/api";
 import { getAuthHeaders } from "../utils/auth";
 import { useNotification } from "../contexts/NotificationContext";
+import { getApiUrl } from "../utils/apiConfig";
 
 interface PropertyDevice {
   id: number;
@@ -98,7 +99,7 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
 
       // Try the most common Laravel route pattern for bulk operations
       // If this doesn't work, check your routes/api.php file for the exact route
-      const response = await fetch(`http://localhost:8000/api/property-devices/bulk`, {
+      const response = await fetch(`${getApiUrl()}/property-devices/bulk`, {
         method: "POST",
         headers: getAuthHeaders(),
         body: JSON.stringify(payload),
@@ -123,7 +124,7 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
     setLoadingDevices(true);
     
     try {
-      const response = await fetch(`http://localhost:8000/api/property-devices?property_id=${propertyId}`, {
+      const response = await fetch(`${getApiUrl()}/property-devices?property_id=${propertyId}`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -144,7 +145,7 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
     if (!window.confirm("Are you sure you want to delete this device?")) return;
     
     try {
-      const response = await fetch(`http://localhost:8000/api/property-devices/${deviceId}`, {
+      const response = await fetch(`${getApiUrl()}/property-devices/${deviceId}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });
@@ -410,7 +411,7 @@ function RecommendationsModal({
   const loadSavedRecommendations = async () => {
     if (!propertyId) return false;
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -441,7 +442,7 @@ function RecommendationsModal({
     }
     setLoadingTabs({ ...loadingTabs, summary: true });
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/summary`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/summary`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -469,7 +470,7 @@ function RecommendationsModal({
     }
     setLoadingTabs({ ...loadingTabs, replacements: true });
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/replacements`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/replacements`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -497,7 +498,7 @@ function RecommendationsModal({
     }
     setLoadingTabs({ ...loadingTabs, delamping: true });
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/delamping`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/delamping`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -525,7 +526,7 @@ function RecommendationsModal({
     }
     setLoadingTabs({ ...loadingTabs, fixes: true });
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/fixes`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/fixes`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -555,7 +556,7 @@ function RecommendationsModal({
     // First, load existing saved data
     let existingData: any = {};
     try {
-      const savedResponse = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
+      const savedResponse = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -587,7 +588,7 @@ function RecommendationsModal({
     }
 
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/save`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/save`, {
         method: "POST",
         headers: {
           ...getAuthHeaders(),

@@ -8,6 +8,7 @@ import { useNotification } from '../../contexts/NotificationContext';
 import { getAuthHeaders } from '../../utils/auth';
 import { api } from '../../api';
 import PageTitle from '../../Components/PageTitle';
+import { getApiUrl } from '../../utils/apiConfig';
 
 interface PropertyOption {
   value: number;
@@ -28,7 +29,7 @@ const AddReportForm: React.FC = () => {
   const { showNotification } = useNotification();
 
   useEffect(() => {
-    fetch('http://localhost:8000/api/properties', {
+    fetch(`${getApiUrl()}/properties`, {
       method: 'GET',
       headers: getAuthHeaders(),
     })
@@ -54,7 +55,7 @@ const AddReportForm: React.FC = () => {
     if (!report_id) {
       return;
     }
-    fetch(`http://localhost:8000/api/reports/${report_id}`, {
+    fetch(`${getApiUrl()}/reports/${report_id}`, {
       method: 'GET',
       headers: getAuthHeaders(),
     })

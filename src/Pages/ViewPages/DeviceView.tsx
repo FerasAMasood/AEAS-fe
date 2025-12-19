@@ -3,6 +3,7 @@ import { useParams, Link, useNavigate } from "react-router-dom";
 import "./view-page.css";
 import { getAuthHeaders } from "../../utils/auth";
 import { useNotification } from "../../contexts/NotificationContext";
+import { getApiUrl } from "../../utils/apiConfig";
 
 interface Device {
   id: number;
@@ -34,7 +35,7 @@ const DeviceView: React.FC = () => {
     setLoading(true);
     setError(null);
 
-    fetch(`http://localhost:8000/api/lookups/${id}`, {
+    fetch(`${getApiUrl()}/lookups/${id}`, {
       method: "GET",
       headers: getAuthHeaders(),
     })
@@ -60,7 +61,7 @@ const DeviceView: React.FC = () => {
 
     setDeleting(true);
     try {
-      const response = await fetch(`http://localhost:8000/api/lookups/${id}`, {
+      const response = await fetch(`${getApiUrl()}/lookups/${id}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });

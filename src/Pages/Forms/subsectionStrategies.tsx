@@ -1,5 +1,6 @@
 import React from 'react';
 import { DocumentSubsection } from '../../api';
+import { getApiUrl } from '../../utils/apiConfig';
 
 // Strategy interface
 export interface SubsectionRenderStrategy {
@@ -316,7 +317,7 @@ export class CategoryRecommendationsStrategy implements SubsectionRenderStrategy
     // Fetch saved recommendations
     let recommendationsData: any = null;
     try {
-      const response = await fetch(`http://localhost:8000/api/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
+      const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/saved`, {
         method: 'GET',
         headers: {
           'Authorization': `Bearer ${localStorage.getItem('auth_token')}`,

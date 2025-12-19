@@ -4,6 +4,7 @@ import { formatEbillDateShort, formatCurrency } from "../../utils/ebillUtils";
 import { getAuthHeaders } from "../../utils/auth";
 import { useNotification } from "../../contexts/NotificationContext";
 import { api } from "../../api";
+import { getApiUrl } from "../../utils/apiConfig";
 import "./view-page.css";
 
 interface Ebill {
@@ -53,7 +54,7 @@ const PropertyEbillsView: React.FC = () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await fetch(`http://localhost:8000/api/ebills?property_id=${id}`, {
+      const response = await fetch(`${getApiUrl()}/ebills?property_id=${id}`, {
         method: "GET",
         headers: getAuthHeaders(),
       });
@@ -99,7 +100,7 @@ const PropertyEbillsView: React.FC = () => {
     if (!id) return;
 
     // Load property
-    fetch(`http://localhost:8000/api/properties/${id}`, {
+    fetch(`${getApiUrl()}/properties/${id}`, {
       method: "GET",
       headers: getAuthHeaders(),
     })
@@ -262,8 +263,8 @@ const PropertyEbillsView: React.FC = () => {
 
     try {
       const url = editingEbill
-        ? `http://localhost:8000/api/ebills/${editingEbill.id}`
-        : "http://localhost:8000/api/ebills";
+        ? `${getApiUrl()}/ebills/${editingEbill.id}`
+        : `${getApiUrl()}/ebills`;
       const method = editingEbill ? "PUT" : "POST";
 
       const response = await fetch(url, {
@@ -309,7 +310,7 @@ const PropertyEbillsView: React.FC = () => {
     }
 
     try {
-      const response = await fetch(`http://localhost:8000/api/ebills/${ebillId}`, {
+      const response = await fetch(`${getApiUrl()}/ebills/${ebillId}`, {
         method: "DELETE",
         headers: getAuthHeaders(),
       });

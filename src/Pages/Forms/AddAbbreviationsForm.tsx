@@ -3,6 +3,7 @@ import Select from 'react-select';
 import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { useNotification } from '../../contexts/NotificationContext';
+import { getApiUrl } from '../../utils/apiConfig';
 
 interface AbbreviationOption {
   value: number;
@@ -25,7 +26,7 @@ const AddAbbreviationsForm: React.FC<AddAbbreviationsFormProps> = ({ reportId })
 
   useEffect(() => {
     // Fetch abbreviations from API
-    axios.get('http://localhost:8000/api/abbreviations')
+    axios.get(`${getApiUrl()}/abbreviations`)
       .then(response => {
         const options = response.data.map((abbr: { id: number, abbreviation: string, meaning: string }) => ({
           value: abbr.id,
@@ -43,7 +44,7 @@ const AddAbbreviationsForm: React.FC<AddAbbreviationsFormProps> = ({ reportId })
     if (!id || !abbreviations.length) {
       return;
     }
-    axios.get('http://localhost:8000/api/report-abbreviations/'+id)
+    axios.get(`${getApiUrl()}/report-abbreviations/${id}`)
       .then(response => {
         const selected = response.data.map((abb:any)=>{
             return abbreviations.find((abbreviation)=> abb === abbreviation.value)
@@ -66,7 +67,7 @@ const AddAbbreviationsForm: React.FC<AddAbbreviationsFormProps> = ({ reportId })
 
     const abbreviationIds = selectedAbbreviations.map(abbr => abbr.value);
 
-    axios.post('http://localhost:8000/api/report-abbreviations', {
+    axios.post(`${getApiUrl()}/report-abbreviations`, {
       report_id: resolvedReportId,
       abbreviation_ids: abbreviationIds
     })

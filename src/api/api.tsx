@@ -1,8 +1,9 @@
 // src/api/axiosInstance.ts
 import axios from 'axios';
+import { getApiUrl } from '../utils/apiConfig';
 
 const api = axios.create({
-  baseURL: process.env.REACT_APP_API_URI,
+  baseURL: getApiUrl(),
 });
 
 export default api;

@@ -3,6 +3,7 @@ import React, { useEffect, useState } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { useParams, useNavigate } from 'react-router-dom';
 import { getAuthHeaders } from '../../utils/auth';
+import { getApiUrl } from '../../utils/apiConfig';
 
 interface LookupFormInputs {
   lookup_value: string;
@@ -12,8 +13,6 @@ interface LookupFormInputs {
 interface LookupFormProps {
   settingsType?: string;
 }
-
-const serverURL = 'http://localhost:8000';
 const LookupForm: React.FC<LookupFormProps> = ({ settingsType: propSettingsType }) => {
   const { settingsType: paramSettingsType, id } = useParams<{ settingsType?: string; id?: string }>();
   const settingsType = propSettingsType || paramSettingsType || '';
@@ -31,7 +30,7 @@ const LookupForm: React.FC<LookupFormProps> = ({ settingsType: propSettingsType 
     if (settingsType === 'devices') {
       setLoading(true);
       // Fetch device categories
-      fetch(`${serverURL}/api/lookups-search/?lookup_table=property_devices&lookup_field=device_category`, {
+      fetch(`${getApiUrl()}/lookups-search/?lookup_table=property_devices&lookup_field=device_category`, {
         method: 'GET',
         headers: getAuthHeaders(),
       })
@@ -58,7 +57,7 @@ const LookupForm: React.FC<LookupFormProps> = ({ settingsType: propSettingsType 
   useEffect(() => {
     if (isEditMode && id) {
       setLoadingData(true);
-      fetch(`${serverURL}/api/lookups/${id}`, {
+      fetch(`${getApiUrl()}/lookups/${id}`, {
         method: 'GET',
         headers: getAuthHeaders(),
       })
@@ -112,7 +111,7 @@ const LookupForm: React.FC<LookupFormProps> = ({ settingsType: propSettingsType 
         }
       }
 
-      const url = isEditMode ? `${serverURL}/api/lookups/${id}` : `${serverURL}/api/lookups`;
+      const url = isEditMode ? `${getApiUrl()}/lookups/${id}` : `${getApiUrl()}/lookups`;
       const method = isEditMode ? 'PUT' : 'POST';
 
       const response = await fetch(url, {

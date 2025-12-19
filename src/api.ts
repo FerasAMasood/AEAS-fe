@@ -1,9 +1,10 @@
 // src/api.ts
 import axios from "axios";
 import { getAuthToken, removeAuthToken } from "./utils/auth";
+import { getApiUrl } from "./utils/apiConfig";
 
 export const api = axios.create({
-  baseURL: "http://localhost:8000/api",
+  baseURL: getApiUrl(),
   withCredentials: true, // if you use Sanctum on same domain; remove otherwise
 });
 

@@ -1,4 +1,4 @@
-import { useEffect, useState, useImperativeHandle, forwardRef, useCallback, useRef } from "react";
+import React, { useEffect, useState, useImperativeHandle, forwardRef, useCallback, useRef } from "react";
 import CategorySection from "./CategorySection";
 import AddCategory from "./AddCategory";
 import { useQuery } from "react-query";
@@ -6,6 +6,13 @@ import { fetchData } from "../api/api";
 import { getAuthHeaders } from "../utils/auth";
 import { useNotification } from "../contexts/NotificationContext";
 import { getApiUrl } from "../utils/apiConfig";
+
+type LoadingTabsState = {
+  summary: boolean;
+  replacements: boolean;
+  delamping: boolean;
+  fixes: boolean;
+};
 
 interface PropertyDevice {
   id: number;
@@ -43,12 +50,7 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
   const [unnecessaryDevices, setUnnecessaryDevices] = useState<Array<any>>([]);
   const [necessaryFixes, setNecessaryFixes] = useState<Array<any>>([]);
   const [activeTab, setActiveTab] = useState<'summary' | 'replacements' | 'delamping' | 'fixes'>('summary');
-  const [loadingTabs, setLoadingTabs] = useState<{
-    summary: boolean;
-    replacements: boolean;
-    delamping: boolean;
-    fixes: boolean;
-  }>({
+  const [loadingTabs, setLoadingTabs] = useState<LoadingTabsState>({
     summary: false,
     replacements: false,
     delamping: false,
@@ -366,9 +368,9 @@ interface RecommendationsModalProps {
     delamping: boolean;
     fixes: boolean;
   };
-  setLoadingTabs: (tabs: { summary: boolean; replacements: boolean; delamping: boolean; fixes: boolean }) => void;
+  setLoadingTabs: React.Dispatch<React.SetStateAction<LoadingTabsState>>;
   replacementInvestments: { [key: number]: number };
-  setReplacementInvestments: (investments: { [key: number]: number }) => void;
+  setReplacementInvestments: React.Dispatch<React.SetStateAction<{ [key: number]: number }>>;
 }
 
 function RecommendationsModal({
@@ -425,6 +427,13 @@ function RecommendationsModal({
           if (data.recommendations_data.replacement_investments) {
             setReplacementInvestments(data.recommendations_data.replacement_investments);
           }
+          // Reset unsaved changes when loading saved data
+          setUnsavedChanges({
+            summary: false,
+            replacements: false,
+            delamping: false,
+            fixes: false,
+          });
           return true;
         }
       }
@@ -440,7 +449,7 @@ function RecommendationsModal({
       alert("Property ID is required");
       return;
     }
-    setLoadingTabs({ ...loadingTabs, summary: true });
+    setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, summary: true }));
     try {
       const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/summary`, {
         method: "GET",
@@ -449,7 +458,8 @@ function RecommendationsModal({
       if (response.ok) {
         const data = await response.json();
         setSummaryParagraph(data.summary_paragraph || "");
-        setUnsavedChanges({ ...unsavedChanges, summary: true });
+        // Mark as unsaved so user can explicitly save retrieved/generate results
+        setUnsavedChanges((prev) => ({ ...prev, summary: true }));
       } else {
         const errorData = await response.json().catch(() => ({}));
         alert(errorData.message || "Failed to fetch summary");
@@ -458,7 +468,7 @@ function RecommendationsModal({
       console.error("Error fetching summary:", error);
       alert(error?.message ?? "Failed to fetch summary");
     } finally {
-      setLoadingTabs({ ...loadingTabs, summary: false });
+      setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, summary: false }));
     }
   };
 
@@ -468,7 +478,7 @@ function RecommendationsModal({
       alert("Property ID is required");
       return;
     }
-    setLoadingTabs({ ...loadingTabs, replacements: true });
+    setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, replacements: true }));
     try {
       const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/replacements`, {
         method: "GET",
@@ -477,7 +487,7 @@ function RecommendationsModal({
       if (response.ok) {
         const data = await response.json();
         setEfficientReplacements(data.efficient_replacements || []);
-        setUnsavedChanges({ ...unsavedChanges, replacements: true });
+        setUnsavedChanges((prev) => ({ ...prev, replacements: true }));
       } else {
         const errorData = await response.json().catch(() => ({}));
         alert(errorData.message || "Failed to fetch replacements");
@@ -486,7 +496,7 @@ function RecommendationsModal({
       console.error("Error fetching replacements:", error);
       alert(error?.message ?? "Failed to fetch replacements");
     } finally {
-      setLoadingTabs({ ...loadingTabs, replacements: false });
+      setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, replacements: false }));
     }
   };
 
@@ -496,7 +506,7 @@ function RecommendationsModal({
       alert("Property ID is required");
       return;
     }
-    setLoadingTabs({ ...loadingTabs, delamping: true });
+    setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, delamping: true }));
     try {
       const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/delamping`, {
         method: "GET",
@@ -505,7 +515,7 @@ function RecommendationsModal({
       if (response.ok) {
         const data = await response.json();
         setUnnecessaryDevices(data.unnecessary_devices || []);
-        setUnsavedChanges({ ...unsavedChanges, delamping: true });
+        setUnsavedChanges((prev) => ({ ...prev, delamping: true }));
       } else {
         const errorData = await response.json().catch(() => ({}));
         alert(errorData.message || "Failed to fetch delamping data");
@@ -514,7 +524,7 @@ function RecommendationsModal({
       console.error("Error fetching delamping:", error);
       alert(error?.message ?? "Failed to fetch delamping data");
     } finally {
-      setLoadingTabs({ ...loadingTabs, delamping: false });
+      setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, delamping: false }));
     }
   };
 
@@ -524,7 +534,7 @@ function RecommendationsModal({
       alert("Property ID is required");
       return;
     }
-    setLoadingTabs({ ...loadingTabs, fixes: true });
+    setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, fixes: true }));
     try {
       const response = await fetch(`${getApiUrl()}/properties/${propertyId}/categories/${categoryId}/recommendations/fixes`, {
         method: "GET",
@@ -533,7 +543,7 @@ function RecommendationsModal({
       if (response.ok) {
         const data = await response.json();
         setNecessaryFixes(data.necessary_fixes || []);
-        setUnsavedChanges({ ...unsavedChanges, fixes: true });
+        setUnsavedChanges((prev) => ({ ...prev, fixes: true }));
       } else {
         const errorData = await response.json().catch(() => ({}));
         alert(errorData.message || "Failed to fetch fixes");
@@ -542,7 +552,7 @@ function RecommendationsModal({
       console.error("Error fetching fixes:", error);
       alert(error?.message ?? "Failed to fetch fixes");
     } finally {
-      setLoadingTabs({ ...loadingTabs, fixes: false });
+      setLoadingTabs((prev: LoadingTabsState) => ({ ...prev, fixes: false }));
     }
   };
 
@@ -685,40 +695,38 @@ function RecommendationsModal({
             )}
           </div>
           <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-            {unsavedChanges[activeTab] && (
-              <>
-                <button
-                  onClick={() => saveTabRecommendations(activeTab)}
-                  style={{
-                    padding: "8px 16px",
-                    backgroundColor: "#28a745",
-                    color: "white",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    fontWeight: "500"
-                  }}
-                >
-                  Save {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
-                </button>
-                <button
-                  onClick={() => discardTabChanges(activeTab)}
-                  style={{
-                    padding: "8px 16px",
-                    backgroundColor: "#dc3545",
-                    color: "white",
-                    border: "none",
-                    borderRadius: "4px",
-                    cursor: "pointer",
-                    fontSize: "14px",
-                    fontWeight: "500"
-                  }}
-                >
-                  Discard
-                </button>
-              </>
-            )}
+            <button
+              onClick={() => saveTabRecommendations(activeTab)}
+              disabled={!unsavedChanges[activeTab]}
+              style={{
+                padding: "8px 16px",
+                backgroundColor: unsavedChanges[activeTab] ? "#28a745" : "#9ca3af",
+                color: "white",
+                border: "none",
+                borderRadius: "4px",
+                cursor: unsavedChanges[activeTab] ? "pointer" : "not-allowed",
+                fontSize: "14px",
+                fontWeight: "500"
+              }}
+            >
+              Save {activeTab.charAt(0).toUpperCase() + activeTab.slice(1)}
+            </button>
+            <button
+              onClick={() => discardTabChanges(activeTab)}
+              disabled={!unsavedChanges[activeTab]}
+              style={{
+                padding: "8px 16px",
+                backgroundColor: unsavedChanges[activeTab] ? "#dc3545" : "#9ca3af",
+                color: "white",
+                border: "none",
+                borderRadius: "4px",
+                cursor: unsavedChanges[activeTab] ? "pointer" : "not-allowed",
+                fontSize: "14px",
+                fontWeight: "500"
+              }}
+            >
+              Discard
+            </button>
             <button
               onClick={onClose}
               style={{
@@ -833,9 +841,12 @@ function RecommendationsModal({
                         value={summaryParagraph}
                         onChange={(e) => {
                           setSummaryParagraph(e.target.value);
-                          if (!unsavedChanges.summary) {
-                            setUnsavedChanges({ ...unsavedChanges, summary: true });
-                          }
+                          setUnsavedChanges((prev) => {
+                            if (!prev.summary) {
+                              return { ...prev, summary: true };
+                            }
+                            return prev;
+                          });
                         }}
                         style={{ width: "100%", minHeight: "200px", padding: "12px", border: "1px solid #ddd", borderRadius: "4px", fontSize: "14px", fontFamily: "inherit", resize: "vertical" }}
                         placeholder="Summary paragraph will appear here..."
@@ -871,9 +882,12 @@ function RecommendationsModal({
                                 const updated = [...efficientReplacements];
                                 updated[idx] = { ...updated[idx], summary: e.target.value };
                                 setEfficientReplacements(updated);
-                                if (!unsavedChanges.replacements) {
-                                  setUnsavedChanges({ ...unsavedChanges, replacements: true });
-                                }
+                                setUnsavedChanges((prev) => {
+                                  if (!prev.replacements) {
+                                    return { ...prev, replacements: true };
+                                  }
+                                  return prev;
+                                });
                               }}
                               style={{ width: "100%", minHeight: "100px", padding: "12px", border: "1px solid #ddd", borderRadius: "4px", fontSize: "14px", fontFamily: "inherit", resize: "vertical", lineHeight: "1.6" }}
                               placeholder="Summary paragraph..."
@@ -888,13 +902,16 @@ function RecommendationsModal({
                                 value={investment || ''}
                                 onChange={(e) => {
                                   const value = parseFloat(e.target.value) || 0;
-                                  setReplacementInvestments({
-                                    ...replacementInvestments,
+                                  setReplacementInvestments((prev: { [key: number]: number }) => ({
+                                    ...prev,
                                     [idx]: value,
+                                  }));
+                                  setUnsavedChanges((prev) => {
+                                    if (!prev.replacements) {
+                                      return { ...prev, replacements: true };
+                                    }
+                                    return prev;
                                   });
-                                  if (!unsavedChanges.replacements) {
-                                    setUnsavedChanges({ ...unsavedChanges, replacements: true });
-                                  }
                                 }}
                                 style={{
                                   width: "200px",
@@ -1036,9 +1053,12 @@ function RecommendationsModal({
                               const updated = [...unnecessaryDevices];
                               updated[itemIdx] = { ...updated[itemIdx], summary: e.target.value };
                               setUnnecessaryDevices(updated);
-                              if (!unsavedChanges.delamping) {
-                                setUnsavedChanges({ ...unsavedChanges, delamping: true });
-                              }
+                              setUnsavedChanges((prev) => {
+                                if (!prev.delamping) {
+                                  return { ...prev, delamping: true };
+                                }
+                                return prev;
+                              });
                             }}
                             style={{ width: "100%", minHeight: "100px", padding: "12px", border: "1px solid #ddd", borderRadius: "4px", fontSize: "14px", fontFamily: "inherit", resize: "vertical", lineHeight: "1.6" }}
                             placeholder="Summary paragraph..."
@@ -1166,9 +1186,12 @@ function RecommendationsModal({
                               const updated = [...necessaryFixes];
                               updated[groupIdx] = { ...updated[groupIdx], summary: e.target.value };
                               setNecessaryFixes(updated);
-                              if (!unsavedChanges.fixes) {
-                                setUnsavedChanges({ ...unsavedChanges, fixes: true });
-                              }
+                              setUnsavedChanges((prev) => {
+                                if (!prev.fixes) {
+                                  return { ...prev, fixes: true };
+                                }
+                                return prev;
+                              });
                             }}
                             style={{ width: "100%", minHeight: "100px", padding: "12px", border: "1px solid #ddd", borderRadius: "4px", fontSize: "14px", fontFamily: "inherit", resize: "vertical", lineHeight: "1.6" }}
                             placeholder="Summary paragraph..."

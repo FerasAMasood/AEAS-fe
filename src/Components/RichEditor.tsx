@@ -63,7 +63,7 @@ export default function RichEditor({
     return () => {
       isMountedRef.current = false;
     };
-  }, []);
+  }, [value]);
 
   // Handle onChange - update parent state but DON'T update editorValue state
   // This prevents ReactQuill from resetting when user types

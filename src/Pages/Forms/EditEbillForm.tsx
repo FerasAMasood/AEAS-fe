@@ -90,7 +90,7 @@ const EditEbillForm: React.FC = () => {
           navigate("/ebills");
         });
     }
-  }, [id, navigate]);
+  }, [id, navigate, showNotification]);
 
   const validateForm = (): boolean => {
     const newErrors: ValidationErrors = {};

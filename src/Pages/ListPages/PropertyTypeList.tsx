@@ -1,8 +1,6 @@
 // src/components/PropertyTypeList.tsx
 import React from "react";
 import { createColumnHelper } from "@tanstack/react-table";
-import { Link } from "react-router-dom";
-import { MdAdd } from "react-icons/md";
 import ListWrapper from "../../Components/ListWrapper.tsx/ListWrapper";
 import ActionRow from "../../Components/ActionRow/ActionRow";
 

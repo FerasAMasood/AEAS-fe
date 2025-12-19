@@ -1,17 +1,12 @@
-import { useState } from 'react'
 import clsx from 'clsx';
 import { FaHome, FaBuilding, FaChartPie, FaCog, FaSignOutAlt } from 'react-icons/fa';
 import Navbar from '../Components/Navbar/Navbar';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
 export default function Sidebar() {
-    const [isSidebarExpanded, setIsSidebarExpanded] = useState(true);
+    const isSidebarExpanded = true;
     const { logout, user } = useAuth();
     const navigate = useNavigate();
-    
-    const toggleSidebar = () => {
-        setIsSidebarExpanded(!isSidebarExpanded);
-      };
     
     const handleLogout = async () => {
         await logout();

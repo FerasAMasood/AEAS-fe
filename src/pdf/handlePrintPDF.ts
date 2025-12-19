@@ -2,7 +2,6 @@ import { prepareReportContext } from './prepareReportContext';
 import { PdfBuilder } from './generator/PdfBuilder';
 import { PdfDefinitionBuilder } from './generator/PdfDefinitionBuilder';
 import pdfMake from '../utils/pdfmakeConfig';
-import type { ReportContext } from './types';
 
 /**
  * Refactored handlePrintPDF function - clean and modular

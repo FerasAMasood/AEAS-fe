@@ -8,17 +8,12 @@ import {
   ColumnFiltersState,
   getFilteredRowModel,
   FilterFn,
-  FilterFns,
-  SortingFn,
-  sortingFns,
-  filterFns,
   Column,
   Table,
 } from "@tanstack/react-table";
 import {
   RankingInfo,
   rankItem,
-  compareItems,
 } from "@tanstack/match-sorter-utils";
 import "./data-table.css";
 declare module "@tanstack/table-core" {
@@ -51,7 +46,7 @@ function DebouncedInput({
     }, debounce);
 
     return () => clearTimeout(timeout);
-  }, [value]);
+  }, [value, debounce, onChange]);
 
   return (
     <input
@@ -74,12 +69,13 @@ function Filter({
 
   const columnFilterValue = column.getFilterValue()
 
+  const facetedUniqueValues = column.getFacetedUniqueValues();
   const sortedUniqueValues = React.useMemo(
     () =>
       typeof firstValue === 'number'
         ? []
-        : Array.from(column.getFacetedUniqueValues().keys()).sort(),
-    [column.getFacetedUniqueValues()]
+        : Array.from(facetedUniqueValues.keys()).sort(),
+    [facetedUniqueValues, firstValue]
   )
 
   return typeof firstValue === 'number' ? (
@@ -149,21 +145,6 @@ const fuzzyFilter: FilterFn<any> = (row, columnId, value, addMeta) => {
 
   // Return if the item should be filtered in/out
   return itemRank.passed;
-};
-
-const fuzzySort: SortingFn<any> = (rowA, rowB, columnId) => {
-  let dir = 0;
-
-  // Only sort by rank if the column has ranking information
-  if (rowA.columnFiltersMeta[columnId]) {
-    dir = compareItems(
-      rowA.columnFiltersMeta[columnId]?.itemRank!,
-      rowB.columnFiltersMeta[columnId]?.itemRank!
-    );
-  }
-
-  // Provide an alphanumeric fallback for when the item ranks are equal
-  return dir === 0 ? sortingFns.alphanumeric(rowA, rowB, columnId) : dir;
 };
 
 type DataTableProps<T> = {

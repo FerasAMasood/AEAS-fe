@@ -75,7 +75,7 @@ Walk-through and data collections wereas performed to count the area of the buil
     };
 
     loadSummary();
-  }, [reportId, navigate]);
+  }, [reportId, navigate, defaultContent]);
     
   const handleContentChange = (value: string) => {
     setContent(value);

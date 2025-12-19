@@ -30,7 +30,7 @@ const getColumns = () => {
 
     columnHelper.accessor("reports", {
       header: () => <span>Audit Report</span>,
-      cell: (info) => {const reports = info.getValue(); const lastReport = (reports.length) ? reports[reports.length - 1] : null; console.log(lastReport); return lastReport ? (<><a href={'/reports/report-builder/'+lastReport.id}>{lastReport.report_title} by {lastReport.auditor_name}</a><button style={{display: "none"}} onClick={() => {return; handleGeneratePdf(lastReport.id)}} className="btn btn-primary">Create PDF</button></>) : <a href={'/add-report/'+info.row.original.id}>Start Auditing</a>;},
+      cell: (info) => {const reports = info.getValue(); const lastReport = (reports.length) ? reports[reports.length - 1] : null; console.log(lastReport); return lastReport ? (<><a href={'/reports/report-builder/'+lastReport.id}>{lastReport.report_title} by {lastReport.auditor_name}</a><button style={{display: "none"}} onClick={() => {handleGeneratePdf(lastReport.id)}} className="btn btn-primary">Create PDF</button></>) : <a href={'/add-report/'+info.row.original.id}>Start Auditing</a>;},
     }),
     columnHelper.display({
       id: "actions",

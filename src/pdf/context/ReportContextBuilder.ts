@@ -1,6 +1,7 @@
 import type { ReportContext } from '../types';
 import type { DocumentSection } from '../../api';
 import html2canvas from 'html2canvas';
+import htmlToPdfmake from 'html-to-pdfmake';
 import type { Content, ContentTable } from 'pdfmake/interfaces';
 import { hasRobotoFonts } from '../../utils/pdfmakeConfig';
 
@@ -341,7 +342,4 @@ export class ReportContextBuilder {
     return cleaned;
   }
 }
-
-// Import htmlToPdfmake at the top
-import htmlToPdfmake from 'html-to-pdfmake';
 

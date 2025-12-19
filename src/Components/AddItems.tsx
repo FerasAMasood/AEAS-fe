@@ -1,4 +1,4 @@
-import { JSXElementConstructor, Key, ReactElement, ReactNode, ReactPortal, useEffect, useState } from "react";
+import { JSXElementConstructor, Key, ReactElement, ReactNode, ReactPortal, useEffect, useState, useCallback } from "react";
 import { useQuery } from "react-query";
 import { fetchData } from "../api/api";
 
@@ -9,9 +9,9 @@ const AddItems = ({itemList, onItemIadded, category}:{itemList:Array<string>, on
         fetchData("lookups-search/?lookup_table=property_devices&lookup_field=devices&category="+category)
       );
       const [totalConsumption, setTotalConsumption] = useState<GLfloat>(0.0);
-    const updateDetails =(key:string, value:string)=>{
-       setDetails({...details, [key]:value}) 
-    }
+    const updateDetails = useCallback((key:string, value:string)=>{
+       setDetails((currDetails) => ({...currDetails, [key]:value}))
+    }, [])
     useEffect(()=>{
         const factor = parseFloat(details['factor'] ?? 1);
         if (details['wattage'] && details['quantity'] && details['op_hours']) {
@@ -26,10 +26,10 @@ const AddItems = ({itemList, onItemIadded, category}:{itemList:Array<string>, on
     
     useEffect(()=>{
         if (selectedItem === 'Fluorescent') {
-            setDetails({...details, 'factor': '1.1'})
+            setDetails((currDetails) => ({...currDetails, 'factor': '1.1'}))
         }
         updateDetails('device_key', selectedItem ? selectedItem : items ? items[0]['lookup_key'] : "");
-    }, [selectedItem, items])
+    }, [selectedItem, items, updateDetails])
     const detailsFields = (
         <>
             <td><input placeholder=""    onChange={(e)=>{updateDetails('wattage', e.target.value)}}/></td>

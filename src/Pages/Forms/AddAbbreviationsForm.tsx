@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import Select from 'react-select';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import axios from 'axios';
 import { useNotification } from '../../contexts/NotificationContext';
 
@@ -18,7 +18,6 @@ const AddAbbreviationsForm: React.FC<AddAbbreviationsFormProps> = ({ reportId })
   const [abbreviations, setAbbreviations] = useState<AbbreviationOption[]>([]);
   const [selectedAbbreviations, setSelectedAbbreviations] = useState<AbbreviationOption[]>([]);
   const navigate = useNavigate();
-  const location = useLocation();
   
   // Extract reportId from URL if not passed as prop
   const { id } = useParams<{ id: string }>()

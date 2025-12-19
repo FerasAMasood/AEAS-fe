@@ -1,8 +1,7 @@
 // @ts-nocheck
 import { useEffect, useState } from "react";
 import AddItems from "./AddItems";
-import { categories, categoriesDetails, categoriesNames } from "../constants";
-import ItemDetails from "./ItemView/ItemDetails";
+import { categories } from "../constants";
 
 const CategorySection = (props: { category: string, onCategoryDetailsUpdated: (details:{
     [key: string]: { [key: string]: string };
@@ -14,7 +13,7 @@ const CategorySection = (props: { category: string, onCategoryDetailsUpdated: (d
   }>({});
   useEffect(()=>{
     onCategoryDetailsUpdated(itemsDetails, category);
-  },[itemsDetails])
+  },[itemsDetails, category, onCategoryDetailsUpdated])
 
   return (
     <div className="category-section">

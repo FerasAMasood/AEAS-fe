@@ -48,7 +48,7 @@ const AddReportForm: React.FC = () => {
       .catch(error => {
         console.error("Error fetching properties:", error);
       });
-  }, []);
+  }, [prop_id]);
 
   useEffect(() => {
     if (!report_id) {
@@ -86,7 +86,7 @@ const AddReportForm: React.FC = () => {
       .catch(error => {
         console.error("Error fetching report:", error);
       });
-  }, [report_id, properties]);
+  }, [report_id, properties, prop_id]);
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();

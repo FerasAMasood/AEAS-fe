@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
 import { getAuthHeaders } from '../../utils/auth';
@@ -8,7 +8,6 @@ import { useNotification } from '../../contexts/NotificationContext';
 interface IntroductionFormProps {}
 const IntroductionForm: React.FC<IntroductionFormProps> = () => {
     const { id : reportId} = useParams<{ id: string }>();
-  const location = useLocation();
   const navigate = useNavigate();
   const { showNotification } = useNotification();
   
@@ -82,7 +81,7 @@ After completing the data collection, the analysis of the electricity bills bega
     };
 
     loadData();
-  }, [reportId, navigate]);
+  }, [reportId, navigate, defaultContent]);
 
   const handleContentChange = (value: string) => {
     setContent(value);

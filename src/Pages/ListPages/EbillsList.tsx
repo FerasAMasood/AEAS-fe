@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { MdAdd } from "react-icons/md";
 import { formatEbillDateShort, formatCurrency } from "../../utils/ebillUtils";
@@ -50,11 +50,7 @@ const EbillsList: React.FC = () => {
       .catch((err) => console.error("Error loading properties:", err));
   }, []);
 
-  useEffect(() => {
-    loadEbills();
-  }, [selectedPropertyId, sortOrder]);
-
-  const loadEbills = async () => {
+  const loadEbills = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -96,7 +92,11 @@ const EbillsList: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedPropertyId, sortOrder]);
+
+  useEffect(() => {
+    loadEbills();
+  }, [loadEbills]);
 
   const handleDelete = async (id: number, date: string, propertyName: string) => {
     if (!window.confirm(`Are you sure you want to delete the ebill for ${formatEbillDateShort(date)} (${propertyName})?`)) {

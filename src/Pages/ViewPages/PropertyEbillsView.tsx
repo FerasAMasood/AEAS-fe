@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { formatEbillDateShort, formatCurrency } from "../../utils/ebillUtils";
 import { getAuthHeaders } from "../../utils/auth";
@@ -47,28 +47,7 @@ const PropertyEbillsView: React.FC = () => {
     energy_consumption_kwh: "",
   });
 
-  useEffect(() => {
-    if (!id) return;
-
-    // Load property
-    fetch(`http://localhost:8000/api/properties/${id}`, {
-      method: "GET",
-      headers: getAuthHeaders(),
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        setProperty(data);
-        loadEbills();
-        loadAnalysis();
-      })
-      .catch((err) => {
-        console.error("Error loading property:", err);
-        setError("Failed to load property");
-        setLoading(false);
-      });
-  }, [id]);
-
-  const loadEbills = async () => {
+  const loadEbills = useCallback(async () => {
     if (!id) return;
 
     setLoading(true);
@@ -99,9 +78,9 @@ const PropertyEbillsView: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [id]);
 
-  const loadAnalysis = async () => {
+  const loadAnalysis = useCallback(async () => {
     if (!id) return;
 
     try {
@@ -114,7 +93,28 @@ const PropertyEbillsView: React.FC = () => {
       setAnalysis(null);
       setEditingAnalysis("");
     }
-  };
+  }, [id]);
+
+  useEffect(() => {
+    if (!id) return;
+
+    // Load property
+    fetch(`http://localhost:8000/api/properties/${id}`, {
+      method: "GET",
+      headers: getAuthHeaders(),
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        setProperty(data);
+        loadEbills();
+        loadAnalysis();
+      })
+      .catch((err) => {
+        console.error("Error loading property:", err);
+        setError("Failed to load property");
+        setLoading(false);
+      });
+  }, [id, loadEbills, loadAnalysis]);
 
   const handleAnalysisChange = (e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setEditingAnalysis(e.target.value);

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { MdAdd } from "react-icons/md";
 import { formatCurrency } from "../../utils/ebillUtils";
@@ -37,10 +37,6 @@ const TariffsList: React.FC = () => {
     }
   }, [reportIdFromUrl]);
 
-  useEffect(() => {
-    loadTariffs();
-  }, [selectedReportId]);
-
   const loadReports = async () => {
     try {
       const response = await api.get('/reports');
@@ -59,7 +55,7 @@ const TariffsList: React.FC = () => {
     }
   };
 
-  const loadTariffs = async () => {
+  const loadTariffs = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
@@ -72,7 +68,11 @@ const TariffsList: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [selectedReportId, showNotification]);
+
+  useEffect(() => {
+    loadTariffs();
+  }, [loadTariffs]);
 
   const handleDelete = async (id: number, sourceName: string) => {
     if (!window.confirm(`Are you sure you want to delete the tariff for ${sourceName}?`)) {

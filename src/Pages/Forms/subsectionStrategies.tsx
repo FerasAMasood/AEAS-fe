@@ -1,7 +1,5 @@
 import React from 'react';
 import { DocumentSubsection } from '../../api';
-import { ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
-import Plot from 'react-plotly.js';
 
 // Strategy interface
 export interface SubsectionRenderStrategy {
@@ -72,8 +70,6 @@ export class DeviceCategoryStrategy implements SubsectionRenderStrategy {
       figures,
       sectionNumber,
       subsectionIndex,
-      sectionIndex,
-      sections,
       displayedPage,
       deviceCategories,
       deviceCategoryTables,
@@ -81,7 +77,6 @@ export class DeviceCategoryStrategy implements SubsectionRenderStrategy {
       buildDeviceCategorySummaryTable,
       deviceCategoryChartDataUrls,
       deviceCategorySankeyDataUrls,
-      calculateSubsectionPage,
     } = props;
 
     const categoryId = parseInt(subsection.slug!.replace('device_category_', ''), 10);

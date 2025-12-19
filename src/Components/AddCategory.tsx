@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { categoriesNames } from "../constants";
 
 const AddCategory = ({
   categoriesKeys,

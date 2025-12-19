@@ -49,7 +49,6 @@ export function getDefaultDecoratorOptions(subsection: any): {
   wrapHtml: boolean;
 } {
   const slug = subsection.slug || '';
-  const type = subsection.subsection_type || '';
 
   return {
     // Figures are tracked directly by renderers, but decorator can be used for additional processing

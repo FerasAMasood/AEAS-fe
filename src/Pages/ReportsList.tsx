@@ -37,9 +37,6 @@ const ReportsList: React.FC = () => {
         fetchReports();
     }, []);
 
-    const handleGeneratePdf = (reportId: number) => {
-        window.open(`http://localhost:8000/api/report-pdf/${reportId}`, '_blank'); // Change URL as needed for your Laravel setup
-    };
 
     if (loading) {
         return <div>Loading...</div>;

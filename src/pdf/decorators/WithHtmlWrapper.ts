@@ -1,6 +1,4 @@
 import { BaseDecorator } from './BaseDecorator';
-import type { ReportContext } from '../types';
-import type { Content } from 'pdfmake/interfaces';
 
 /**
  * Decorator that handles HTML/wysiwyg rendering

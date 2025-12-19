@@ -2,7 +2,6 @@ import type { ReportContext } from '../types';
 import type { Content, ContentTable } from 'pdfmake/interfaces';
 import { SubsectionFactory } from '../factory/SubsectionFactory';
 import { decorate, getDefaultDecoratorOptions } from '../decorators';
-import type { DocumentSection } from '../../api';
 
 /**
  * Central orchestrator for building PDF documents

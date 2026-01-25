@@ -5,6 +5,8 @@ import { fetchData } from "../api/api";
 const AddItems = ({itemList, onItemIadded, category}:{itemList:Array<string>, onItemIadded:(item:string,details:{[key:string]:string})=>void, category: string})=>{
     const [selectedItem, setSelectedItem] = useState<string>()
     const [details, setDetails] = useState<{[key:string]:string}>({'factor':'1'});
+    // NOTE: Backend API should include category_id in WHERE clause when retrieving device names
+    // to prevent collisions when two devices in different categories have the same device_key
     const { data:items, isLoading, isError } = useQuery(`lookup-devices-${category}`, () =>
         fetchData("lookups-search/?lookup_table=property_devices&lookup_field=devices&category="+category)
       );

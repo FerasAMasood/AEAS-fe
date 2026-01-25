@@ -1,5 +1,5 @@
 import clsx from 'clsx';
-import { FaHome, FaBuilding, FaChartPie, FaCog, FaSignOutAlt } from 'react-icons/fa';
+import { FaHome, FaBuilding, FaCog, FaSignOutAlt } from 'react-icons/fa';
 import Navbar from '../Components/Navbar/Navbar';
 import { useAuth } from '../contexts/AuthContext';
 import { useNavigate } from 'react-router-dom';
@@ -26,13 +26,12 @@ export default function Sidebar() {
     text: 'Properties',
     to: 'properties'
   },
-  
-  {
-    id: 2,
-    icon: <FaChartPie  />,
-    text: 'Report List',
-    to: '/list-reports'
-  },
+  // {
+  //   id: 2,
+  //   icon: <FaChartPie  />,
+  //   text: 'Report List',
+  //   to: '/list-reports'
+  // },
   {
     id: 3,
     icon: <FaCog />,

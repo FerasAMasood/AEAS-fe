@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
-import { getAuthHeaders } from '../../utils/auth';
+import { getAuthHeaders, getAuthToken } from '../../utils/auth';
 import { useNotification } from '../../contexts/NotificationContext';
 import { getApiUrl } from '../../utils/apiConfig';
 
@@ -16,6 +16,9 @@ const IntroductionForm: React.FC<IntroductionFormProps> = () => {
   const [introductionId, setIntroductionId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<{ user: string; date: string } | null>(null);
+  const [aiRewriting, setAiRewriting] = useState(false);
+  const [aiResponse, setAiResponse] = useState<string>('');
+  const [showAiResponse, setShowAiResponse] = useState(false);
 
   const defaultContent = `Energy audit (EA) is the process of evaluating energy consumption in a specific facility to discover the causes of wasting electrical energy. It involves identifying opportunities to save energy and providing recommendations to improve energy efficiency and reducing losses in terms of electrical energy. Additionally, energy audits explore the possibility of applying energy saving technologies, appliances and equipment, thus decreasing costs on the energy consumers and increasing their awareness about how to rationalizing electricity consumption and efficient use of energy. Energy audits contribute to environmental sustainability by reducing carbon emissions and harmful gases.
  An energy audit (EA) conducted for [property_name], which is located in [property_address], The audit was conducted by [auditor_name]. 
@@ -88,6 +91,122 @@ After completing the data collection, the analysis of the electricity bills bega
     setContent(value);
   };
 
+  const handleRewriteWithAI = async () => {
+    if (!content || !reportId) return;
+    
+    setAiRewriting(true);
+    setShowAiResponse(false);
+    setAiResponse('');
+    
+    try {
+      const apiUrl = getApiUrl();
+      const token = getAuthToken();
+      
+      // Strip HTML tags for the prompt
+      const textContent = content.replace(/<[^>]*>/g, '').trim();
+      
+      const response = await fetch(`${apiUrl}/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': token ? `Bearer ${token}` : '',
+          'Accept': 'text/event-stream',
+        },
+        body: JSON.stringify({
+          message: `Rewrite the following introduction text to be professional, clear, and suitable for an energy audit report. Keep it simple and direct. Maintain all key information and technical details. Use plain text only, no special formatting characters:\n\n${textContent}`,
+          report_id: parseInt(reportId),
+          settings: {}
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to get AI response');
+      }
+
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder();
+      
+      let aiText = '';
+
+      if (reader) {
+        let buffer = '';
+        
+        while (true) {
+          const { done, value } = await reader.read();
+          
+          if (done) break;
+          
+          const chunk = decoder.decode(value, { stream: true });
+          buffer += chunk;
+          
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              const data = line.substring(6).trim();
+              
+              if (data === '[DONE]') {
+                continue;
+              }
+              
+              if (data) {
+                try {
+                  const parsed = JSON.parse(data);
+                  
+                  if (parsed.content) {
+                    aiText += parsed.content;
+                    setAiResponse(aiText);
+                  } else if (parsed.error) {
+                    throw new Error(parsed.error);
+                  }
+                } catch (e) {
+                  console.warn('Failed to parse SSE data:', data, e);
+                }
+              }
+            }
+          }
+        }
+        
+        if (buffer.trim()) {
+          const data = buffer.substring(6).trim();
+          if (data && data !== '[DONE]') {
+            try {
+              const parsed = JSON.parse(data);
+              if (parsed.content) {
+                aiText += parsed.content;
+                setAiResponse(aiText);
+              }
+            } catch (e) {
+              console.warn('Failed to parse remaining buffer:', data, e);
+            }
+          }
+        }
+      }
+      
+      setShowAiResponse(true);
+    } catch (error: any) {
+      console.error('Error rewriting with AI:', error);
+      showNotification('Failed to rewrite with AI. Please try again.', 'error');
+    } finally {
+      setAiRewriting(false);
+    }
+  };
+
+  const handleApplyAiResponse = () => {
+    if (aiResponse) {
+      setContent(aiResponse);
+      setShowAiResponse(false);
+      setAiResponse('');
+      showNotification('AI rewrite applied successfully', 'success');
+    }
+  };
+
+  const handleDiscardAiResponse = () => {
+    setShowAiResponse(false);
+    setAiResponse('');
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     
@@ -147,14 +266,78 @@ After completing the data collection, the analysis of the electricity bills bega
       
       <form onSubmit={handleSubmit}>
         <div className="mb-4">
-          <label htmlFor="content" className="block text-sm font-medium mb-2">Introduction Content</label>
-          <ReactQuill
-            theme="snow"
-            value={content}
-            onChange={handleContentChange}
-            placeholder="Write the report introduction with styling..."
-            className="bg-white"
-          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <label htmlFor="content" className="block text-sm font-medium">Introduction Content</label>
+            {content && content.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={handleRewriteWithAI}
+                disabled={aiRewriting}
+                className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400 text-white rounded transition-colors text-sm font-medium"
+              >
+                {aiRewriting ? 'Rewriting with AI...' : 'Rewrite using AI'}
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
+            <div style={{ flex: showAiResponse && aiResponse ? '1' : '1', width: showAiResponse && aiResponse ? '50%' : '100%' }}>
+              <ReactQuill
+                theme="snow"
+                value={content}
+                onChange={handleContentChange}
+                placeholder="Write the report introduction with styling..."
+                className="bg-white"
+              />
+            </div>
+            
+            {/* AI Response Display - Beside the editor */}
+            {showAiResponse && aiResponse && (
+              <div style={{
+                flex: '1',
+                width: '50%',
+                padding: '16px',
+                backgroundColor: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                borderRadius: '8px',
+                display: 'flex',
+                flexDirection: 'column'
+              }}>
+                <h3 style={{ fontSize: '14px', fontWeight: 600, color: '#0369a1', marginBottom: '12px' }}>
+                  AI Rewritten Introduction:
+                </h3>
+                <div 
+                  style={{
+                    flex: 1,
+                    padding: '12px',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: '6px',
+                    minHeight: '300px',
+                    maxHeight: '500px',
+                    overflowY: 'auto',
+                    marginBottom: '12px'
+                  }}
+                  dangerouslySetInnerHTML={{ __html: aiResponse }}
+                />
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={handleDiscardAiResponse}
+                    className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded transition-colors text-sm font-medium"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyAiResponse}
+                    className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded transition-colors text-sm font-medium"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
 
         <button type="submit" className="mt-4 p-2 bg-blue-600 hover:bg-blue-700 text-white rounded transition-colors">

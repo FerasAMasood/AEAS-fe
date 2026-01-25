@@ -126,6 +126,8 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
     setLoadingDevices(true);
     
     try {
+      // NOTE: Backend API should include category_id in WHERE clause when retrieving device names
+      // to prevent collisions when two devices in different categories have the same device_key
       const response = await fetch(`${getApiUrl()}/property-devices?property_id=${propertyId}`, {
         method: "GET",
         headers: getAuthHeaders(),

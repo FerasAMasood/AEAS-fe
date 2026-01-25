@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import ReactQuill from 'react-quill';
 import 'react-quill/dist/quill.snow.css';
-import { getAuthHeaders } from '../../utils/auth';
+import { getAuthHeaders, getAuthToken } from '../../utils/auth';
 import { useNotification } from '../../contexts/NotificationContext';
 import { getApiUrl } from '../../utils/apiConfig';
 
@@ -16,6 +16,9 @@ const SummaryForm: React.FC<SummaryFormProps> = () => {
   const [summaryId, setSummaryId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<{ user: string; date: string } | null>(null);
+  const [aiRewriting, setAiRewriting] = useState(false);
+  const [aiResponse, setAiResponse] = useState<string>('');
+  const [showAiResponse, setShowAiResponse] = useState(false);
   
   const defaultContent = `The goal of the GROW project is to enhance economic empowerment and increase prosperity for low-income women and youth, particularly female youth, in the West Bank. The project will seek to achieve this by adopting a gender transformative approach aimed at recognizing, formalizing, and amplifying women's existing roles in key value chains whilst promoting women's increased decision-making and control over income, assets, and productive resources. This project will focus specifically on value chains, where significant potential exists to empower women, including female youth, to move beyond their essential but largely unrecognized roles, ultimately contributing to their increased agency in both economic and social spheres. Towards this end within the renewable energy sector, Grow Project is set to leverage energy-and economic related national policies to advance the recognition of women not only as users of energy, but also as providers and decision makers at all levels of the energy value chain. Such transformation shall result in increased opportunities for women and men to benefit fully from the energy sector's economic and investment opportunities, as well as expand emission reduction opportunities.
 
@@ -82,6 +85,122 @@ Walk-through and data collections wereas performed to count the area of the buil
     setContent(value);
   };
 
+  const handleRewriteWithAI = async () => {
+    if (!content || !reportId) return;
+    
+    setAiRewriting(true);
+    setShowAiResponse(false);
+    setAiResponse('');
+    
+    try {
+      const apiUrl = getApiUrl();
+      const token = getAuthToken();
+      
+      // Strip HTML tags for the prompt
+      const textContent = content.replace(/<[^>]*>/g, '').trim();
+      
+      const response = await fetch(`${apiUrl}/chat`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': token ? `Bearer ${token}` : '',
+          'Accept': 'text/event-stream',
+        },
+        body: JSON.stringify({
+          message: `Rewrite the following summary text to be professional, clear, and suitable for an energy audit report. Keep it simple and direct. Maintain all key information and technical details. Use plain text only, no special formatting characters:\n\n${textContent}`,
+          report_id: parseInt(reportId),
+          settings: {}
+        }),
+      });
+
+      if (!response.ok) {
+        throw new Error('Failed to get AI response');
+      }
+
+      const reader = response.body?.getReader();
+      const decoder = new TextDecoder();
+      
+      let aiText = '';
+
+      if (reader) {
+        let buffer = '';
+        
+        while (true) {
+          const { done, value } = await reader.read();
+          
+          if (done) break;
+          
+          const chunk = decoder.decode(value, { stream: true });
+          buffer += chunk;
+          
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          
+          for (const line of lines) {
+            if (line.startsWith('data: ')) {
+              const data = line.substring(6).trim();
+              
+              if (data === '[DONE]') {
+                continue;
+              }
+              
+              if (data) {
+                try {
+                  const parsed = JSON.parse(data);
+                  
+                  if (parsed.content) {
+                    aiText += parsed.content;
+                    setAiResponse(aiText);
+                  } else if (parsed.error) {
+                    throw new Error(parsed.error);
+                  }
+                } catch (e) {
+                  console.warn('Failed to parse SSE data:', data, e);
+                }
+              }
+            }
+          }
+        }
+        
+        if (buffer.trim()) {
+          const data = buffer.substring(6).trim();
+          if (data && data !== '[DONE]') {
+            try {
+              const parsed = JSON.parse(data);
+              if (parsed.content) {
+                aiText += parsed.content;
+                setAiResponse(aiText);
+              }
+            } catch (e) {
+              console.warn('Failed to parse remaining buffer:', data, e);
+            }
+          }
+        }
+      }
+      
+      setShowAiResponse(true);
+    } catch (error: any) {
+      console.error('Error rewriting with AI:', error);
+      showNotification('Failed to rewrite with AI. Please try again.', 'error');
+    } finally {
+      setAiRewriting(false);
+    }
+  };
+
+  const handleApplyAiResponse = () => {
+    if (aiResponse) {
+      setContent(aiResponse);
+      setShowAiResponse(false);
+      setAiResponse('');
+      showNotification('AI rewrite applied successfully', 'success');
+    }
+  };
+
+  const handleDiscardAiResponse = () => {
+    setShowAiResponse(false);
+    setAiResponse('');
+  };
+
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     
@@ -140,14 +259,78 @@ Walk-through and data collections wereas performed to count the area of the buil
       </div>
       <form onSubmit={handleSubmit}>
         <div className="mb-4">
-          <label htmlFor="content" className="block text-sm font-medium mb-2">Summary Content</label>
-          <ReactQuill
-            theme="snow"
-            value={content}
-            onChange={handleContentChange}
-            placeholder="Write the report summary with styling..."
-            className="bg-white"
-          />
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+            <label htmlFor="content" className="block text-sm font-medium">Summary Content</label>
+            {content && content.trim().length > 0 && (
+              <button
+                type="button"
+                onClick={handleRewriteWithAI}
+                disabled={aiRewriting}
+                className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-purple-400 text-white rounded transition-colors text-sm font-medium"
+              >
+                {aiRewriting ? 'Rewriting with AI...' : 'Rewrite using AI'}
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', gap: '20px', alignItems: 'flex-start' }}>
+            <div style={{ flex: showAiResponse && aiResponse ? '1' : '1', width: showAiResponse && aiResponse ? '50%' : '100%' }}>
+              <ReactQuill
+                theme="snow"
+                value={content}
+                onChange={handleContentChange}
+                placeholder="Write the report summary with styling..."
+                className="bg-white"
+              />
+            </div>
+            
+            {/* AI Response Display - Beside the editor */}
+            {showAiResponse && aiResponse && (
+              <div style={{
+                flex: '1',
+                width: '50%',
+                padding: '16px',
+                backgroundColor: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                borderRadius: '8px',
+                display: 'flex',
+                flexDirection: 'column'
+              }}>
+                <h3 style={{ fontSize: '14px', fontWeight: 600, color: '#0369a1', marginBottom: '12px' }}>
+                  AI Rewritten Summary:
+                </h3>
+                <div 
+                  style={{
+                    flex: 1,
+                    padding: '12px',
+                    backgroundColor: '#ffffff',
+                    border: '1px solid #e5e7eb',
+                    borderRadius: '6px',
+                    minHeight: '300px',
+                    maxHeight: '500px',
+                    overflowY: 'auto',
+                    marginBottom: '12px'
+                  }}
+                  dangerouslySetInnerHTML={{ __html: aiResponse }}
+                />
+                <div style={{ display: 'flex', gap: '10px', justifyContent: 'flex-end' }}>
+                  <button
+                    type="button"
+                    onClick={handleDiscardAiResponse}
+                    className="px-4 py-2 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded transition-colors text-sm font-medium"
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleApplyAiResponse}
+                    className="px-4 py-2 bg-green-600 hover:bg-green-700 text-white rounded transition-colors text-sm font-medium"
+                  >
+                    Apply
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
         <div style={{ display: "flex", gap: "10px", marginTop: "20px" }}>
           <button 

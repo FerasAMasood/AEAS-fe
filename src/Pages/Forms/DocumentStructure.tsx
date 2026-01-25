@@ -24,7 +24,8 @@ import RichEditor from "../../Components/RichEditor";
 import { useNotification } from "../../contexts/NotificationContext";
 import PageTitle from "../../Components/PageTitle";
 import { api } from "../../api";
-import { getApiBaseUrl } from "../../utils/apiConfig";
+import { getApiBaseUrl, getApiUrl } from "../../utils/apiConfig";
+import { getAuthToken } from "../../utils/auth";
 import htmlToPdfmake from 'html-to-pdfmake';
 import html2canvas from 'html2canvas';
 import pdfMake, { hasRobotoFonts } from '../../utils/pdfmakeConfig';
@@ -32,6 +33,8 @@ import type { Content, ContentTable } from 'pdfmake/interfaces';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import Plot from 'react-plotly.js';
 import { SubsectionStrategyManager } from './subsectionStrategies';
+import EUIECIEquations from '../../Components/EUIECIEquations';
+import { FaPaperPlane, FaStop, FaCopy } from 'react-icons/fa';
 
 type DeviceGroupRow = {
   deviceKey: string;
@@ -70,6 +73,15 @@ export default function DocumentEditor() {
   const [billsAnalysis, setBillsAnalysis] = useState<string | null>(null);
   const [electricityBalance, setElectricityBalance] = useState<Array<{ load_type: string; total_consumption_kwh: number; percentage: number }>>([]);
   const [electricityBalanceAnalysis, setElectricityBalanceAnalysis] = useState<string | null>(null);
+  const [energyBalanceAnalysis, setEnergyBalanceAnalysis] = useState<string | null>(null);
+  const [energyBalanceTableData, setEnergyBalanceTableData] = useState<Array<{
+    sourceName: string;
+    consumption: number;
+    cost: number;
+    energyKwh: number;
+    percentage: number;
+  }>>([]);
+  const [generalRecommendations, setGeneralRecommendations] = useState<Array<{ text: string; order: number }>>([]);
   const [deviceCategories, setDeviceCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
   const [propertyDevices, setPropertyDevices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -96,8 +108,12 @@ export default function DocumentEditor() {
   const billsChartRef = useRef<HTMLDivElement | null>(null);
   const electricityBalanceChartRef = useRef<HTMLDivElement | null>(null);
   const electricityBalanceSankeyRef = useRef<HTMLDivElement | null>(null);
+  const energyBalanceChartRef = useRef<HTMLDivElement | null>(null);
   const deviceCategoryChartRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const deviceCategorySankeyRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
+  const coolingRoomEquationsRef = useRef<HTMLDivElement | null>(null);
+  const drawerContentRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [categoryAnalysisModal, setCategoryAnalysisModal] = useState<{
     isOpen: boolean;
     subsection: DocumentSubsection | null;
@@ -115,9 +131,34 @@ export default function DocumentEditor() {
   const [categoryAnalysisLoading, setCategoryAnalysisLoading] = useState(false);
   const [categoryAnalysisSaving, setCategoryAnalysisSaving] = useState(false);
   const [categoryAnalysisError, setCategoryAnalysisError] = useState<string | null>(null);
+  
+  // Drawer state
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
+  const [chatMessage, setChatMessage] = useState("");
+  const [chatMessages, setChatMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([]);
+  const [isLoadingChat, setIsLoadingChat] = useState(false);
+  const [abortController, setAbortController] = useState<AbortController | null>(null);
+  const [isAddToContextModalOpen, setIsAddToContextModalOpen] = useState(false);
+  const [contextOptions, setContextOptions] = useState<{
+    abbreviations: boolean;
+    tariffs: boolean;
+    summary: boolean;
+    introduction: boolean;
+    energyBills: boolean;
+    deviceCategories: number[]; // Array of category IDs
+  }>({
+    abbreviations: false,
+    tariffs: false,
+    summary: false,
+    introduction: false,
+    energyBills: false,
+    deviceCategories: []
+  });
 
   const loadDeviceCategories = useCallback(async (propertyId: number) => {
     try {
+      // NOTE: Backend API should include category_id in WHERE clause when retrieving device names
+      // to prevent collisions when two devices in different categories have the same device_key
       const response = await api.get(`/property-devices?property_id=${propertyId}`);
       if (response.data && Array.isArray(response.data)) {
         const deviceData = response.data;
@@ -156,6 +197,41 @@ export default function DocumentEditor() {
       viewerRef.current.scrollTop = viewerRef.current.scrollHeight;
     }
   }, [sections]);
+
+  // Load conversation history when drawer opens and reportId is available
+  useEffect(() => {
+    const loadConversationHistory = async () => {
+      if (isDrawerOpen && reportId) {
+        try {
+          const apiUrl = getApiUrl();
+          const token = getAuthToken();
+          
+          const response = await fetch(`${apiUrl}/chat/conversation/${reportId}`, {
+            headers: {
+              'Authorization': token ? `Bearer ${token}` : '',
+            },
+          });
+
+          if (response.ok) {
+            const data = await response.json();
+            if (data.messages && data.messages.length > 0) {
+              setChatMessages(data.messages);
+            } else {
+              // Clear messages if no conversation exists for this report
+              setChatMessages([]);
+            }
+          }
+        } catch (error) {
+          console.error('Error loading conversation history:', error);
+        }
+      } else if (!isDrawerOpen) {
+        // Clear messages when drawer closes
+        setChatMessages([]);
+      }
+    };
+
+    loadConversationHistory();
+  }, [isDrawerOpen, reportId]);
 
   const load = useCallback(async () => {
     if (!reportId) {
@@ -363,6 +439,148 @@ export default function DocumentEditor() {
             console.warn('Could not load electricity balance:', e);
             setElectricityBalance([]);
             setElectricityBalanceAnalysis(null);
+          }
+
+          // Load energy balance data (for energy_balance subsection)
+          try {
+            const energyBalanceSourcesResponse = await api.get(`/energy-balance/${reportData.property_id}/sources`);
+            const energyBalanceResponse = await api.get(`/energy-balance/${reportData.property_id}`);
+            const energyBalanceAnalysisResponse = await api.get(`/energy-balance/${reportData.property_id}/analysis`);
+            
+            const sources = energyBalanceSourcesResponse.data.sources || [];
+            const electricityFromBills = energyBalanceSourcesResponse.data.electricity_from_bills || null;
+            const balance = energyBalanceResponse.data.balance || [];
+            const analysis = energyBalanceAnalysisResponse.data.analysis || null;
+            
+            setEnergyBalanceAnalysis(analysis);
+            
+            // Build table data from balance and sources
+            const tableData: Array<{
+              sourceName: string;
+              consumption: number;
+              cost: number;
+              energyKwh: number;
+              percentage: number;
+            }> = [];
+            
+            // Create a map of balance values by source_id
+            const balanceMap: Record<number, { value: number | null; power_generated: number | null }> = {};
+            balance.forEach((item: { source_id: number; value: number | null; power_generated: number | null }) => {
+              balanceMap[item.source_id] = { value: item.value, power_generated: item.power_generated };
+            });
+            
+            // First, collect all sources with data
+            const sourcesWithData: Array<{
+              source: { id: number; type: string; name: string; unit_cost: number; unit: string };
+              consumption: number;
+              cost: number;
+              energyKwh: number;
+            }> = [];
+            
+            sources.forEach((source: { id: number; type: string; name: string; unit_cost: number; unit: string }) => {
+              const isElectricity = source.type === 'electricity';
+              const consumption = isElectricity && electricityFromBills !== null
+                ? electricityFromBills
+                : (balanceMap[source.id]?.value || 0);
+              
+              const tariffUnitCost = source.unit_cost || 0;
+              const cost = consumption > 0 && tariffUnitCost > 0 ? consumption * tariffUnitCost : 0;
+              
+              const energyKwh = isElectricity
+                ? (electricityFromBills || 0)
+                : (balanceMap[source.id]?.power_generated || 0);
+              
+              // Only include sources with data
+              if (consumption > 0 || energyKwh > 0) {
+                sourcesWithData.push({
+                  source,
+                  consumption,
+                  cost,
+                  energyKwh
+                });
+              }
+            });
+            
+            // Calculate total power generated for percentage (only from sources with data)
+            const totalPowerGenerated = sourcesWithData.reduce((sum, item) => {
+              console.log("energy debug", "Total: ", item.energyKwh, sum);
+              return sum + parseFloat(item.energyKwh.toString());
+            }, 0);
+            
+            // Build table rows with percentages
+            sourcesWithData.forEach((item) => {
+              const percentage = totalPowerGenerated > 0 ? (item.energyKwh / totalPowerGenerated) * 100 : 0;
+              console.log("energy debug",{
+                sourceName: item.source.name,
+                consumption: Math.round(item.consumption),
+                cost: Math.round(item.cost),
+                energyKwh: Math.round(item.energyKwh),
+                percentage: Math.round(percentage)
+              }, totalPowerGenerated)
+              tableData.push({
+                sourceName: item.source.name,
+                consumption: Math.round(item.consumption),
+                cost: Math.round(item.cost),
+                energyKwh: Math.round(item.energyKwh),
+                percentage: Math.round(percentage)
+              });
+            });
+            
+            // Add total row
+            if (tableData.length > 0) {
+              const totalCost = tableData.reduce((sum, row) => sum + row.cost, 0);
+              const totalEnergy = tableData.reduce((sum, row) => sum + row.energyKwh, 0);
+              tableData.push({
+                sourceName: 'Total',
+                consumption: 0, // No total for consumption
+                cost: Math.round(totalCost),
+                energyKwh: Math.round(totalEnergy),
+                percentage: 100
+              });
+            }
+            
+            setEnergyBalanceTableData(tableData);
+          } catch (e) {
+            console.warn('Could not load energy balance data:', e);
+            setEnergyBalanceAnalysis(null);
+            setEnergyBalanceTableData([]);
+          }
+
+          // Load general recommendations (for general_recommendations subsection)
+          try {
+            const recommendationsResponse = await api.get(`/properties/${reportData.property_id}/general-recommendations`);
+            if (recommendationsResponse.data && recommendationsResponse.data.recommendations && recommendationsResponse.data.selected_status) {
+              const recommendations = recommendationsResponse.data.recommendations || [];
+              const selectedStatus = recommendationsResponse.data.selected_status || [];
+              const order = recommendationsResponse.data.order || [];
+              
+              // Filter to only selected recommendations and apply order
+              const selectedRecommendations: Array<{ text: string; order: number }> = [];
+              
+              // Create ordered list of indices
+              const orderedIndices = order.length === recommendations.length 
+                ? order 
+                : recommendations.map((_: any, i: number) => i);
+              
+              // Build array of selected recommendations with their order
+              orderedIndices.forEach((originalIndex: number, displayOrder: number) => {
+                if (selectedStatus[originalIndex] && recommendations[originalIndex]) {
+                  selectedRecommendations.push({
+                    text: recommendations[originalIndex],
+                    order: displayOrder
+                  });
+                }
+              });
+              
+              setGeneralRecommendations(selectedRecommendations);
+              console.log('General recommendations loaded:', selectedRecommendations);
+            } else {
+              setGeneralRecommendations([]);
+            }
+          } catch (e) {
+            // General recommendations might not exist, that's okay
+            console.warn('Could not load general recommendations:', e);
+            setGeneralRecommendations([]);
           }
         } catch (e) {
           // Bills might not exist, that's okay
@@ -592,7 +810,9 @@ export default function DocumentEditor() {
         Number(device.total_consumption) ||
         (power * operationHours * (quantity || 1));
 
-      const groupKey = `${deviceKey}|${power}|${operationHours}`;
+      // Include categoryId in groupKey to ensure devices with same key in different categories are treated separately
+      // This prevents collisions when two devices in different categories have the same device_key
+      const groupKey = `${categoryId}|${deviceKey}|${power}|${operationHours}`;
       const existing = rowMaps[categoryId]!.get(groupKey);
 
       if (existing) {
@@ -655,6 +875,45 @@ export default function DocumentEditor() {
       onOpenAnalysisModal,
     }: RenderDeviceCategoryParams) => {
       const tableData = deviceCategoryTables[categoryId];
+      
+      // Check if this is a cooling room category (case-insensitive)
+      const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling');
+      
+      // For cooling room, only show the paragraph and equations, skip tables and charts
+      if (isCoolingRoom) {
+        return (
+          <>
+            {showAnalysisText && subsection?.analysis_intro && (
+              <div
+                style={{
+                  marginBottom: '16px',
+                  fontSize: '14px',
+                  lineHeight: '1.6',
+                  color: '#333333',
+                  whiteSpace: 'pre-line',
+                }}
+              >
+                {subsection.analysis_intro}
+              </div>
+            )}
+            <EUIECIEquations ref={coolingRoomEquationsRef} />
+            {showAnalysisText && subsection?.analysis_outro && (
+              <div
+                style={{
+                  marginTop: '16px',
+                  fontSize: '14px',
+                  lineHeight: '1.6',
+                  color: '#333333',
+                  whiteSpace: 'pre-line',
+                }}
+              >
+                {subsection.analysis_outro}
+              </div>
+            )}
+          </>
+        );
+      }
+      
       if (!tableData || tableData.rows.length === 0) {
         return (
           <div style={{ padding: '12px', border: '1px solid #ccc', borderRadius: '4px', color: '#333333' }}>
@@ -1458,6 +1717,21 @@ export default function DocumentEditor() {
         }
       }
 
+      let energyBalanceChartDataUrl: string | null = null;
+      if (energyBalanceChartRef.current && energyBalanceTableData.length > 0) {
+        try {
+          const canvas = await html2canvas(energyBalanceChartRef.current, {
+            backgroundColor: '#ffffff',
+            scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+            useCORS: true,
+            logging: false
+          });
+          energyBalanceChartDataUrl = canvas.toDataURL('image/png');
+        } catch (chartError) {
+          console.warn('Failed to capture energy balance chart for PDF:', chartError);
+        }
+      }
+
       // Capture device category pie charts
       const deviceCategoryChartDataUrls = new Map<number, string>();
       // Capture charts in parallel
@@ -1485,6 +1759,41 @@ export default function DocumentEditor() {
           deviceCategoryChartDataUrls.set(result.categoryId, result.dataUrl);
         }
       });
+
+      // Capture cooling room equations
+      // Wait for KaTeX to finish rendering before capturing
+      let coolingRoomEquationsDataUrl: string | null = null;
+      if (coolingRoomEquationsRef.current) {
+        try {
+          const element = coolingRoomEquationsRef.current;
+          console.log('Capturing cooling room equations, element:', element);
+          
+          // Wait for KaTeX to finish rendering (KaTeX renders asynchronously)
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          
+          // Check if KaTeX has rendered by looking for KaTeX elements
+          const katexElements = element.querySelectorAll('.katex, .katex-display');
+          console.log('KaTeX elements found:', katexElements.length);
+          if (katexElements.length === 0) {
+            // KaTeX hasn't rendered yet, wait more
+            await new Promise(resolve => setTimeout(resolve, 500));
+          }
+          
+          const canvas = await html2canvas(element, {
+            backgroundColor: '#ffffff',
+            scale: window.devicePixelRatio > 1 ? window.devicePixelRatio : 2,
+            useCORS: true,
+            logging: false,
+            allowTaint: false
+          });
+          coolingRoomEquationsDataUrl = canvas.toDataURL('image/png');
+          console.log('Cooling room equations captured successfully, data URL length:', coolingRoomEquationsDataUrl.length);
+        } catch (equationsError) {
+          console.warn('Failed to capture cooling room equations for PDF:', equationsError);
+        }
+      } else {
+        console.warn('coolingRoomEquationsRef.current is null - equations component may not be rendered');
+      }
 
       // Capture device category Sankey charts
       const deviceCategorySankeyDataUrls = new Map<number, string>();
@@ -1616,7 +1925,8 @@ export default function DocumentEditor() {
       // Check if there will be figures (charts or images) - needed for TOC page calculations
       const willHaveFigures = (billsChartDataUrl && bills.length > 0) ||
         (electricityBalanceChartDataUrl && electricityBalance.length > 0) ||
-        (electricityBalanceSankeyDataUrl && electricityBalance.length > 0) || 
+        (electricityBalanceSankeyDataUrl && electricityBalance.length > 0) ||
+        (energyBalanceChartDataUrl && energyBalanceTableData.length > 0) || 
         sections?.some(section => 
           section.subsections?.some(subsection => 
             (subsection.subsection_type === 'images' && subsection.images && 
@@ -1652,11 +1962,22 @@ export default function DocumentEditor() {
         let totalPagesBefore = 0;
         
         sections.forEach((section, sectionIndex) => {
-          const sectionNumber = sectionIndex + 1;
+          // Skip first section (index 0) - section numbering starts from second section as 1
+          if (sectionIndex === 0) {
+            // First section: don't add to TOC, but still count pages
+            if (section.subsections && section.subsections.length > 0) {
+              totalPagesBefore += section.subsections.length;
+            } else {
+              totalPagesBefore += 1;
+            }
+            return; // Skip first section
+          }
+          
+          const sectionNumber = sectionIndex; // Second section (index 1) becomes section 1
           // First section starts after Table of Figures and Table of Tables (if they exist)
           // Subsequent sections start on new pages
           // Each section uses pages equal to its number of subsections
-          const sectionStartPage = sectionIndex === 0 ? (1 + totalOffset) : (totalPagesBefore + 1 + totalOffset);
+          const sectionStartPage = (totalPagesBefore + 1 + totalOffset);
           
           // Add section row
           tocBody.push([
@@ -1676,8 +1997,10 @@ export default function DocumentEditor() {
           // Add subsections
           if (section.subsections && section.subsections.length > 0) {
             section.subsections.forEach((subsection, subsectionIndex) => {
+              // First section subsections: no numbering in TOC, just title
+              // Other sections: sectionNumber.subsectionIndex
               const subsectionNumber = `${sectionNumber}.${subsectionIndex + 1}`;
-              const subsectionTitle = subsection.title || `Subsection ${subsectionNumber}`;
+              const subsectionTitle = subsection.title || (sectionIndex === 0 ? 'Subsection' : `Subsection ${subsectionNumber}`);
               
               // First subsection of first section is on same page as section header
               // All other subsections each get their own page (pageBreak: 'before')
@@ -1700,7 +2023,7 @@ export default function DocumentEditor() {
               
               tocBody.push([
                 { 
-                  text: `${subsectionNumber}. ${subsectionTitle}`, 
+                  text: sectionIndex === 0 ? subsectionTitle : `${subsectionNumber}. ${subsectionTitle}`, 
                   style: 'tocSubsection',
                   margin: [20, 2, 0, 2]
                 },
@@ -1815,26 +2138,36 @@ export default function DocumentEditor() {
       if (hasSections) {
         for (let sectionIndex = 0; sectionIndex < sections.length; sectionIndex++) {
           const section = sections[sectionIndex];
-          const sectionNumber = sectionIndex + 1;
+          
+          // Skip first section (index 0) in numbering - section numbering starts from second section as 1
+          // But still render first section content without section number
+          const sectionNumber = sectionIndex === 0 ? null : sectionIndex; // Second section (index 1) becomes section 1
+          const isFirstSection = sectionIndex === 0;
 
           // Add page break before each section (except the first one)
-          if (sectionIndex > 0) {
+          if (!isFirstSection) {
             content.push({ text: '', pageBreak: 'before' });
           }
 
-          content.push({
-            text: `${sectionNumber}. ${section.title}`,
-            style: 'sectionHeader',
-            margin: [0, sectionIndex === 0 && report ? 0 : 20, 0, 8]
-          });
+          // Only show section header if not first section
+          if (!isFirstSection) {
+            content.push({
+              text: `${sectionNumber}. ${section.title}`,
+              style: 'sectionHeader',
+              margin: [0, 20, 0, 8]
+            });
+          }
 
           if (section.subsections && section.subsections.length > 0) {
             for (let subsectionIndex = 0; subsectionIndex < section.subsections.length; subsectionIndex++) {
               const subsection = section.subsections[subsectionIndex];
-              const subsectionNumber = `${sectionNumber}.${subsectionIndex + 1}`;
-              const subsectionTitle = subsection.title
-                ? `${subsectionNumber}. ${subsection.title}`
-                : `${subsectionNumber}.`;
+              // First section subsections: no numbering, just title
+              // Other sections: sectionNumber.1, sectionNumber.2...
+              const subsectionTitle = isFirstSection
+                ? (subsection.title || '')
+                : (subsection.title
+                    ? `${sectionNumber}.${subsectionIndex + 1}. ${subsection.title}`
+                    : `${sectionNumber}.${subsectionIndex + 1}.`);
 
               const isFirstSubsectionInSection = subsectionIndex === 0;
 
@@ -1864,7 +2197,7 @@ export default function DocumentEditor() {
                 tables.push({
                   tableNumber: tableCounter,
                   description: tableDescription,
-                  sectionNumber,
+                  sectionNumber: sectionNumber ?? 0, // First section uses 0
                   subsectionNumber: subsectionIndex + 1,
                   page: displayedPage
                 });
@@ -1883,7 +2216,7 @@ export default function DocumentEditor() {
                 tables.push({
                   tableNumber: tableCounter,
                   description: tableDescription,
-                  sectionNumber,
+                  sectionNumber: sectionNumber ?? 0, // First section uses 0
                   subsectionNumber: subsectionIndex + 1,
                   page: displayedPage
                 });
@@ -1903,7 +2236,7 @@ export default function DocumentEditor() {
                 tables.push({
                   tableNumber: tableCounter,
                   description: tableDescription,
-                  sectionNumber,
+                  sectionNumber: sectionNumber ?? 0, // First section uses 0
                   subsectionNumber: subsectionIndex + 1,
                   page: displayedPage
                 });
@@ -1950,7 +2283,7 @@ export default function DocumentEditor() {
                   figures.push({
                     figureNumber: figureCounter,
                     caption: figureCaption,
-                    sectionNumber,
+                    sectionNumber: sectionNumber ?? 0, // First section uses 0
                     subsectionNumber: subsectionIndex + 1,
                     page: displayedPage,
                     type: 'chart'
@@ -1988,18 +2321,19 @@ export default function DocumentEditor() {
                   });
                 }
               } else if (subsection.slug === 'electricity_balance' && electricityBalance.length > 0) {
-                // Calculate table number for reference in intro text
+                // Introduction paragraph
                 let introTableNum = tableCounter + 1;
-                for (let sIdx = sectionIndex; sIdx < sections.length; sIdx++) {
+                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
                   const sec = sections[sIdx];
                   if (sec.subsections) {
-                    for (let ssIdx = (sIdx === sectionIndex ? subsectionIndex + 1 : 0); ssIdx < sec.subsections.length; ssIdx++) {
+                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
                       const ss = sec.subsections[ssIdx];
                       if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
                       if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
                           (ss.slug === 'bills' && bills.length > 0) ||
                           (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                          (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) ||
                           (ss.slug && ss.slug.startsWith('device_category_') && 
                            deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                         introTableNum++;
@@ -2007,26 +2341,23 @@ export default function DocumentEditor() {
                     }
                   }
                 }
-
-                // Add introductory text
                 content.push({
-                  text: `Energy balance is used to know where energy is being used; table (${introTableNum}) shows all the systems and equipment that consumed electricity and its percentage from the total of electricity consumption and illustrated in the figures below.`,
-                  style: 'bodyText',
+                  text: `Electricity balance analysis identifies the distribution of electrical consumption across different load types within the facility. This analysis groups electrical devices by their category to determine which systems consume the most electricity. Table (${introTableNum}) shows all the electrical load types (device categories), their total consumption, and percentage from the total electricity consumption. The data is further illustrated in the figures below.`,
+                  style: 'normal',
                   margin: [0, 0, 0, 12]
                 });
 
-                // Add table
+                // Table
                 tableCounter++;
                 const tableDescription = 'Percentage of Energy Consumption in Different Systems Consumption';
                 const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
                 tables.push({
                   tableNumber: tableCounter,
                   description: tableDescription,
-                  sectionNumber,
+                  sectionNumber: sectionNumber ?? 0, // First section uses 0
                   subsectionNumber: subsectionIndex + 1,
                   page: displayedPage
                 });
-
                 content.push({
                   text: `Table ${tableCounter}: ${tableDescription}`,
                   style: 'tableCaption',
@@ -2035,17 +2366,16 @@ export default function DocumentEditor() {
                 });
                 content.push(buildElectricityBalanceTable());
 
-                // Add pie chart if available
+                // Pie chart
                 if (electricityBalanceChartDataUrl) {
                   figureCounter++;
                   const figureCaption = 'Electricity Balance';
                   const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
                   
-                  // Track figure
                   figures.push({
                     figureNumber: figureCounter,
                     caption: figureCaption,
-                    sectionNumber,
+                    sectionNumber: sectionNumber ?? 0, // First section uses 0
                     subsectionNumber: subsectionIndex + 1,
                     page: displayedPage,
                     type: 'chart'
@@ -2057,7 +2387,6 @@ export default function DocumentEditor() {
                     alignment: 'center',
                     margin: [0, 12, 0, 6]
                   });
-                  // Add caption under the figure
                   content.push({
                     text: figureLabel,
                     style: 'chartCaption',
@@ -2066,17 +2395,16 @@ export default function DocumentEditor() {
                   });
                 }
 
-                // Add Sankey chart if available
+                // Sankey chart
                 if (electricityBalanceSankeyDataUrl) {
                   figureCounter++;
                   const figureCaption = 'Load Type Usage Percentage';
                   const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
                   
-                  // Track figure
                   figures.push({
                     figureNumber: figureCounter,
                     caption: figureCaption,
-                    sectionNumber,
+                    sectionNumber: sectionNumber ?? 0, // First section uses 0
                     subsectionNumber: subsectionIndex + 1,
                     page: displayedPage,
                     type: 'chart'
@@ -2088,7 +2416,6 @@ export default function DocumentEditor() {
                     alignment: 'center',
                     margin: [0, 12, 0, 6]
                   });
-                  // Add caption under the figure
                   content.push({
                     text: figureLabel,
                     style: 'chartCaption',
@@ -2097,13 +2424,150 @@ export default function DocumentEditor() {
                   });
                 }
 
-                // Add analysis text if available
+                // Conclusion paragraph
                 if (electricityBalanceAnalysis) {
                   content.push({
                     text: electricityBalanceAnalysis,
-                    style: 'bodyText',
+                    style: 'normal',
+                    margin: [0, 12, 0, 0]
+                  });
+                }
+              } else if (subsection.slug === 'energy_balance' && energyBalanceTableData.length > 0) {
+                // Analysis paragraph first
+                if (energyBalanceAnalysis) {
+                  // Strip HTML tags from analysis text
+                  const plainTextAnalysis = energyBalanceAnalysis.replace(/<[^>]*>/g, '').trim();
+                  content.push({
+                    text: plainTextAnalysis,
+                    style: 'normal',
+                    margin: [0, 0, 0, 12]
+                  });
+                }
+
+                // Then the table
+                let introTableNum = tableCounter + 1;
+                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                  const sec = sections[sIdx];
+                  if (sec.subsections) {
+                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                      const ss = sec.subsections[ssIdx];
+                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                          (ss.slug === 'bills' && bills.length > 0) ||
+                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                          (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) ||
+                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
+                        introTableNum++;
+                      }
+                    }
+                  }
+                }
+
+                tableCounter++;
+                const tableDescription = 'Energy Balance Summary';
+                const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                tables.push({
+                  tableNumber: tableCounter,
+                  description: tableDescription,
+                  sectionNumber: sectionNumber ?? 0, // First section uses 0
+                  subsectionNumber: subsectionIndex + 1,
+                  page: displayedPage
+                });
+
+                content.push({
+                  text: `Table ${tableCounter}: ${tableDescription}`,
+                  style: 'tableCaption',
+                  margin: [0, 6, 0, 6],
+                  fontSize: 12
+                });
+                
+                // Build energy balance table
+                const energyBalanceTableBody: any[] = [
+                  [
+                    { text: 'Energy Source', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff' },
+                    { text: 'Consumption', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const },
+                    { text: 'Cost (NIS)', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const },
+                    { text: 'Energy (kWh)', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const },
+                    { text: 'Percentage', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const }
+                  ],
+                  ...energyBalanceTableData.map(row => {
+                    const isTotal = row.sourceName === 'Total';
+                    return [
+                      { text: row.sourceName, fillColor: isTotal ? '#f0f0f0' : 'white', bold: isTotal },
+                      { text: isTotal ? '-' : row.consumption.toLocaleString(), fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal },
+                      { text: row.cost > 0 ? row.cost.toLocaleString() : '-', fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal },
+                      { text: row.energyKwh > 0 ? row.energyKwh.toLocaleString() : '-', fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal },
+                      { text: row.percentage > 0 ? `${row.percentage}%` : '-', fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal }
+                    ];
+                  })
+                ];
+                content.push({
+                  table: {
+                    headerRows: 1,
+                    widths: ['*', 'auto', 'auto', 'auto', 'auto'],
+                    body: energyBalanceTableBody
+                  },
+                  layout: {
+                    hLineWidth: (i: number) => (i === 0 || i === energyBalanceTableBody.length) ? 1 : 0.5,
+                    vLineWidth: () => 1,
+                    hLineColor: () => '#000000',
+                    vLineColor: () => '#000000',
+                    paddingLeft: () => 8,
+                    paddingRight: () => 8,
+                    paddingTop: () => 8,
+                    paddingBottom: () => 8
+                  },
+                  margin: [0, 0, 0, 12]
+                });
+
+                // Add pie chart if available
+                if (energyBalanceChartDataUrl) {
+                  figureCounter++;
+                  const figureCaption = 'Energy Balance by Source';
+                  const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
+                  
+                  figures.push({
+                    figureNumber: figureCounter,
+                    caption: figureCaption,
+                    sectionNumber: sectionNumber ?? 0, // First section uses 0
+                    subsectionNumber: subsectionIndex + 1,
+                    page: displayedPage,
+                    type: 'chart'
+                  });
+                  
+                  content.push({
+                    image: energyBalanceChartDataUrl,
+                    width: 500,
+                    alignment: 'center',
+                    margin: [0, 12, 0, 6]
+                  });
+                  content.push({
+                    text: figureLabel,
+                    style: 'chartCaption',
+                    alignment: 'center',
+                    margin: [0, 0, 0, 12]
+                  });
+                }
+              } else if (subsection.slug === 'general_recommendations') {
+                // General Recommendations subsection
+                if (generalRecommendations.length > 0) {
+                  const recommendationsList = generalRecommendations.map(rec => rec.text);
+                  content.push({
+                    ul: recommendationsList,
+                    style: 'list',
+                    fontSize: 11,
                     margin: [0, 0, 0, 12],
-                    alignment: 'left'
+                    lineHeight: 1.6
+                  });
+                } else {
+                  content.push({
+                    text: 'No general recommendations available. Please add recommendations in the property view.',
+                    fontSize: 11,
+                    margin: [0, 0, 0, 12],
+                    italics: true,
+                    color: '#666666'
                   });
                 }
               } else if (subsection.slug && subsection.slug.startsWith('device_category_')) {
@@ -2112,8 +2576,77 @@ export default function DocumentEditor() {
                 const category = deviceCategories.find(cat => cat.id === categoryId);
                 const categoryName = category?.name || 'Lighting';
                 const tableData = deviceCategoryTables[categoryId];
+                
+                // Check if this is a cooling room category (case-insensitive)
+                const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling');
 
-                if (tableData && tableData.rows.length > 0) {
+                // For cooling room, only show the paragraph and equations, skip tables and charts
+                if (isCoolingRoom) {
+                  // Add analysis intro if available
+                  if (subsection.analysis_intro) {
+                    content.push({
+                      text: subsection.analysis_intro,
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+
+                  // Add EUI and ECI equations as rendered image (LaTeX/KaTeX)
+                  if (coolingRoomEquationsDataUrl) {
+                    content.push({
+                      image: coolingRoomEquationsDataUrl,
+                      width: 500,
+                      alignment: 'center',
+                      margin: [0, 12, 0, 12]
+                    });
+                  } else {
+                    // Debug: log if image capture failed
+                    console.warn('Cooling room equations image not captured, using fallback text');
+                    // Fallback to text if image capture failed
+                    content.push({
+                      text: [
+                        { text: 'EUI = ', style: 'bodyText' },
+                        { text: '(Total Energy Consumed in MJ) / (Total Conditioned Space in m²)', style: 'bodyText', italics: true }
+                      ],
+                      style: 'bodyText',
+                      margin: [0, 12, 0, 6],
+                      alignment: 'left'
+                    });
+                    content.push({
+                      text: '688,212 / 2216.4 = 310.5 MJ/m²',
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+
+                    content.push({
+                      text: [
+                        { text: 'ECI = ', style: 'bodyText' },
+                        { text: '(Total Energy Consumed in NIS) / (Total Conditioned Space in m²)', style: 'bodyText', italics: true }
+                      ],
+                      style: 'bodyText',
+                      margin: [0, 12, 0, 6],
+                      alignment: 'left'
+                    });
+                    content.push({
+                      text: '133945.6 / 2216.4 = 60.43 NIS/m²',
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+
+                  // Add analysis outro if available
+                  if (subsection.analysis_outro) {
+                    content.push({
+                      text: subsection.analysis_outro,
+                      style: 'bodyText',
+                      margin: [0, 12, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+                } else if (tableData && tableData.rows.length > 0) {
                   // Add analysis intro if available
                   if (subsection.analysis_intro) {
                     content.push({
@@ -2131,7 +2664,7 @@ export default function DocumentEditor() {
                   tables.push({
                     tableNumber: tableCounter,
                     description: tableDescription,
-                    sectionNumber,
+                    sectionNumber: sectionNumber ?? 0, // First section uses 0
                     subsectionNumber: subsectionIndex + 1,
                     page: displayedPage
                   });
@@ -2159,7 +2692,7 @@ export default function DocumentEditor() {
                     tables.push({
                       tableNumber: tableCounter,
                       description: summaryTableDescription,
-                      sectionNumber,
+                      sectionNumber: sectionNumber ?? 0, // First section uses 0
                       subsectionNumber: subsectionIndex + 1,
                       page: displayedPage
                     });
@@ -2186,15 +2719,15 @@ export default function DocumentEditor() {
                     const figureCaption = `${categoryName} Consumption`;
                     const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;
                     
-                    // Track figure
-                    figures.push({
-                      figureNumber: figureCounter,
-                      caption: figureCaption,
-                      sectionNumber,
-                      subsectionNumber: subsectionIndex + 1,
-                      page: displayedPage,
-                      type: 'chart'
-                    });
+                  // Track figure
+                  figures.push({
+                    figureNumber: figureCounter,
+                    caption: figureCaption,
+                    sectionNumber: sectionNumber ?? 0, // First section uses 0
+                    subsectionNumber: subsectionIndex + 1,
+                    page: displayedPage,
+                    type: 'chart'
+                  });
                     
                     content.push({
                       image: chartDataUrl,
@@ -2238,7 +2771,7 @@ export default function DocumentEditor() {
                   figureCounter,
                   tables,
                   figures,
-                  sectionNumber,
+                  sectionNumber: sectionNumber ?? 0, // First section uses 0
                   subsectionIndex,
                   sectionIndex,
                   sections,
@@ -2362,7 +2895,7 @@ export default function DocumentEditor() {
                         figures.push({
                           figureNumber: figureCounter,
                           caption: imageCaption,
-                          sectionNumber,
+                          sectionNumber: sectionNumber ?? 0, // First section uses 0
                           subsectionNumber: subsectionIndex + 1,
                           page: displayedPage,
                           type: 'image'
@@ -2726,7 +3259,7 @@ export default function DocumentEditor() {
     
     const selectedDeviceCategory = deviceCategories.find((category) => category.slug === selectedType);
     const isCategoryRecommendations = selectedType.startsWith('category_recommendations_');
-    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance'].includes(selectedType) || !!selectedDeviceCategory || isCategoryRecommendations;
+    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance', 'energy_balance', 'general_recommendations'].includes(selectedType) || !!selectedDeviceCategory || isCategoryRecommendations;
     
     if (isFixedType) {
       // Add fixed subsection directly
@@ -2739,7 +3272,9 @@ export default function DocumentEditor() {
           'abbreviations': 'Abbreviations',
           'tariffs': 'Tariffs',
           'bills': 'Understanding Energy Bills',
-          'electricity_balance': 'Electricity Balance'
+          'electricity_balance': 'Electricity Balance',
+          'energy_balance': 'Energy Balance',
+          'general_recommendations': 'General Recommendations'
         };
         let subsectionTitle = fixedTitles[selectedType];
         let subsectionSlug = selectedType;
@@ -3056,6 +3591,8 @@ export default function DocumentEditor() {
     { value: 'tariffs', label: 'Tariffs (Fixed)', category: 'fixed' },
     { value: 'bills', label: 'Understanding Energy Bills (Fixed)', category: 'fixed' },
     { value: 'electricity_balance', label: 'Electricity Balance (Fixed)', category: 'fixed' },
+    { value: 'energy_balance', label: 'Energy Balance (Fixed)', category: 'fixed' },
+    { value: 'general_recommendations', label: 'General Recommendations (Fixed)', category: 'fixed' },
   ], []);
 
   const deviceCategoryOptions = useMemo(() => 
@@ -3662,6 +4199,190 @@ export default function DocumentEditor() {
       </div>
     ) : null;
 
+  // Add to Context Modal
+  const addToContextModalElement = isAddToContextModalOpen ? (
+    <div 
+      style={{
+        position: 'fixed',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        backgroundColor: 'rgba(0, 0, 0, 0.5)',
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        zIndex: 10002,
+        padding: '20px'
+      }}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          setIsAddToContextModalOpen(false);
+        }
+      }}
+    >
+      <div 
+        className="bg-white rounded-lg shadow-2xl flex flex-col" 
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          maxHeight: '90vh',
+          width: '100%',
+          maxWidth: '600px',
+          margin: '0 auto'
+        }}
+      >
+        {/* Modal Header */}
+        <div 
+          className="pr-6 py-4 border-b border-gray-200"
+          style={{
+            paddingLeft: '20px'
+          }}
+        >
+          <h3 className="text-2xl font-semibold text-gray-800">Add to Context</h3>
+        </div>
+        
+        {/* Modal Body */}
+        <div 
+          className="pr-6 py-4 overflow-y-auto"
+          style={{
+            flex: '1 1 auto',
+            maxHeight: 'calc(90vh - 140px)',
+            paddingLeft: '20px'
+          }}
+        >
+          <p style={{ color: '#6b7280', fontSize: '14px', marginBottom: '20px' }}>
+            Select the information you want to add to the conversation context:
+          </p>
+          
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            {/* Abbreviations checkbox */}
+            {abbreviations && abbreviations.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={contextOptions.abbreviations}
+                  onChange={(e) => setContextOptions(prev => ({ ...prev, abbreviations: e.target.checked }))}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '14px', color: '#374151' }}>Abbreviations</span>
+              </label>
+            )}
+            
+            {/* Tariffs checkbox */}
+            {(tariffs || (report && report.tariffs)) && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={contextOptions.tariffs}
+                  onChange={(e) => setContextOptions(prev => ({ ...prev, tariffs: e.target.checked }))}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '14px', color: '#374151' }}>Tariffs</span>
+              </label>
+            )}
+            
+            {/* Summary checkbox */}
+            {summary && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={contextOptions.summary}
+                  onChange={(e) => setContextOptions(prev => ({ ...prev, summary: e.target.checked }))}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '14px', color: '#374151' }}>Summary</span>
+              </label>
+            )}
+            
+            {/* Introduction checkbox */}
+            {introduction && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={contextOptions.introduction}
+                  onChange={(e) => setContextOptions(prev => ({ ...prev, introduction: e.target.checked }))}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '14px', color: '#374151' }}>Introduction</span>
+              </label>
+            )}
+            
+            {/* Energy Bills checkbox */}
+            {bills && bills.length > 0 && (
+              <label style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                <input
+                  type="checkbox"
+                  checked={contextOptions.energyBills}
+                  onChange={(e) => setContextOptions(prev => ({ ...prev, energyBills: e.target.checked }))}
+                  style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                />
+                <span style={{ fontSize: '14px', color: '#374151' }}>Energy Bills</span>
+              </label>
+            )}
+            
+            {/* Device Categories section */}
+            {deviceCategories && deviceCategories.length > 0 && (
+              <>
+                <hr style={{ margin: '20px 0', border: 'none', borderTop: '1px solid #e5e7eb' }} />
+                <h4 style={{ fontSize: '16px', fontWeight: 600, color: '#374151', marginBottom: '12px' }}>
+                  Add electrical devices
+                </h4>
+                {deviceCategories.map(category => (
+                    <label key={category.id} style={{ display: 'flex', alignItems: 'center', gap: '8px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={contextOptions.deviceCategories.includes(category.id)}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setContextOptions(prev => ({
+                              ...prev,
+                              deviceCategories: [...prev.deviceCategories, category.id]
+                            }));
+                          } else {
+                            setContextOptions(prev => ({
+                              ...prev,
+                              deviceCategories: prev.deviceCategories.filter(id => id !== category.id)
+                            }));
+                          }
+                        }}
+                        style={{ width: '18px', height: '18px', cursor: 'pointer' }}
+                      />
+                      <span style={{ fontSize: '14px', color: '#374151' }}>{category.name}</span>
+                    </label>
+                  ))}
+              </>
+            )}
+          </div>
+        </div>
+        
+        {/* Modal Footer */}
+        <div 
+          className="pr-6 py-4 border-t border-gray-200"
+          style={{
+            paddingLeft: '20px'
+          }}
+        >
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              type="button"
+              onClick={() => setIsAddToContextModalOpen(false)}
+              className="flex-1 px-4 py-2.5 bg-gray-200 hover:bg-gray-300 text-gray-700 rounded-lg transition-all duration-200 font-semibold hover:shadow-md"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsAddToContextModalOpen(false)}
+              className="flex-1 px-4 py-2.5 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-all duration-200 font-semibold hover:shadow-md"
+            >
+              Apply
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <>
       {/* Subsection Type Selection Modal */}
@@ -3669,7 +4390,50 @@ export default function DocumentEditor() {
       {typeof document !== 'undefined' && categoryAnalysisModalElement
         ? createPortal(categoryAnalysisModalElement, document.body)
         : null}
-      <div className="mx-auto flex gap-3" style={{ width: '100%', display: 'flex' }}>
+      {typeof document !== 'undefined' && addToContextModalElement
+        ? createPortal(addToContextModalElement, document.body)
+        : null}
+      
+      {/* Fixed Chat Button - Only visible when drawer is closed */}
+      {!isDrawerOpen && (
+        <button
+          onClick={() => setIsDrawerOpen(true)}
+          style={{
+            position: 'fixed',
+            top: '100px',
+            right: '-17px',
+            backgroundColor: 'rgb(37, 99, 235)',
+            color: 'white',
+            border: 'none',
+            padding: '10px 14px',
+            cursor: 'pointer',
+            zIndex: 1000,
+            fontSize: '14px',
+            fontWeight: 'bold',
+            letterSpacing: '2px',
+            borderRadius: '8px 8px 0px 0px',
+            boxShadow: 'rgba(0, 0, 0, 0.2) 0px 2px 8px',
+            transition: '0.3s',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            transformOrigin: 'top center',
+            transform: 'rotate(-90deg)'
+          }}
+          onMouseEnter={(e) => {
+            e.currentTarget.style.backgroundColor = '#1d4ed8';
+          }}
+          onMouseLeave={(e) => {
+            e.currentTarget.style.backgroundColor = 'rgb(37, 99, 235)';
+          }}
+        >
+          <span>
+            CHAT WITH AI
+          </span>
+        </button>
+      )}
+      
+      <div className="mx-auto flex gap-3" style={{ width: '100%', display: 'flex', position: 'relative' }}>
         {/* Document Editor - Left Side (50%) */}
         <div style={{ width: '50%', flexShrink: 0 }}>
           <PageTitle title={doc ? `Document Builder - ${doc.title}` : "Document Builder"} />
@@ -3759,8 +4523,13 @@ export default function DocumentEditor() {
               {section.subsections && section.subsections.length > 0 ? (
                 section.subsections.map((subsection, subsectionIndex) => {
                   const isFixed = subsection.slug && ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills'].includes(subsection.slug);
-                  const sectionNumber = index + 1;
-                  const subsectionNumber = subsectionIndex + 1;
+                  // Skip first section (index 0) - section numbering starts from second section as 1
+                  const sectionNumber = index === 0 ? null : index;
+                  // First section subsections: no numbering, just title
+                  // Other sections: sectionNumber.1, sectionNumber.2...
+                  const subsectionNumber = index === 0 
+                    ? null 
+                    : `${sectionNumber}.${subsectionIndex + 1}`;
                   const getEditLink = () => {
                     if (!isFixed || !reportId) return null;
                     switch (subsection.slug) {
@@ -3786,7 +4555,9 @@ export default function DocumentEditor() {
                       <div className="flex items-center justify-between mb-2 pr-16">
                         <div className="flex items-center gap-2">
                           <span className="font-medium">
-                            <span className="text-gray-500 font-normal mr-2">{sectionNumber}.{subsectionNumber}.</span>
+                            {subsectionNumber !== null && (
+                              <span className="text-gray-500 font-normal mr-2">{sectionNumber !== null ? `${sectionNumber}.` : ''}{subsectionNumber}.</span>
+                            )}
                             {(() => {
                               const editLink = isFixed ? getEditLink() : null;
                               return editLink ? (
@@ -4097,8 +4868,16 @@ export default function DocumentEditor() {
             </div>
           )}
         </div>
+        
         {/* Document Viewer - Right Side */}
-        <div style={{ width: '45%', flexShrink: 0, marginTop: '135px', marginLeft: '20px', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ 
+          width: '45%', 
+          flexShrink: 0, 
+          marginTop: '135px', 
+          marginLeft: '20px', 
+          display: 'flex', 
+          flexDirection: 'column'
+        }}>
           <div ref={viewerRef} style={{ height: '100vh', overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: '0.5rem', padding: '16px' }} id="document-viewer">
             <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             {/* Cover Page */}
@@ -4171,11 +4950,18 @@ export default function DocumentEditor() {
                         margin: 0
                       }}
                     >
-                      {sectionIndex + 1}. {section.title}
+                      {sectionIndex === 0 ? section.title : `${sectionIndex}. ${section.title}`}
                     </h1>
                     {section.subsections && section.subsections.length > 0 && (
                       <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                         {section.subsections.map((subsection, subsectionIndex) => {
+                          // Skip first section (index 0) - section numbering starts from second section as 1
+                          const viewerSectionNumber = sectionIndex === 0 ? null : sectionIndex;
+                          // First section subsections: no numbering, just title
+                          // Other sections: sectionNumber.1, sectionNumber.2...
+                          const viewerSubsectionNumber = sectionIndex === 0 
+                            ? null 
+                            : `${viewerSectionNumber}.${subsectionIndex + 1}`;
                           currentPageNumber++;
                           return (
                             <div key={subsection.id} style={{ display: 'flex', flexDirection: 'column', gap: '8px', pageBreakAfter: 'always', breakAfter: 'page' }}>
@@ -4190,7 +4976,7 @@ export default function DocumentEditor() {
                             margin: 0
                           }}
                         >
-                          {sectionIndex + 1}.{subsectionIndex + 1}. {subsection.title || `Subsection #${subsection.id}`}
+                          {viewerSubsectionNumber !== null ? `${viewerSubsectionNumber}. ` : ''}{subsection.title || `Subsection #${subsection.id}`}
                         </h2>
                         {subsection.slug === 'summary' && summary ? (
                           <div dangerouslySetInnerHTML={{ __html: summary.content || summary.content_html || '' }} />
@@ -4498,8 +5284,8 @@ export default function DocumentEditor() {
                           </>
                         ) : subsection.slug === 'electricity_balance' && electricityBalance.length > 0 ? (
                           <>
-                            {/* Introductory text */}
-                            <div style={{ marginBottom: '16px', fontSize: '14px', lineHeight: '1.6' }}>
+                            {/* Introduction paragraph */}
+                            <div style={{ marginBottom: '20px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
                               {(() => {
                                 // Calculate table number for reference
                                 let tableNum = 1;
@@ -4513,6 +5299,7 @@ export default function DocumentEditor() {
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
                                           (ss.slug === 'bills' && bills.length > 0) ||
                                           (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                          (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) ||
                                           (ss.slug && ss.slug.startsWith('device_category_') && 
                                            deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
@@ -4522,7 +5309,7 @@ export default function DocumentEditor() {
                                 }
                                 // Add 1 for the current table
                                 tableNum++;
-                                return `Energy balance is used to know where energy is being used; table (${tableNum}) shows all the systems and equipment that consumed electricity and its percentage from the total of electricity consumption and illustrated in the figures below.`;
+                                return `Electricity balance analysis identifies the distribution of electrical consumption across different load types within the facility. This analysis groups electrical devices by their category to determine which systems consume the most electricity. Table (${tableNum}) shows all the electrical load types (device categories), their total consumption, and percentage from the total electricity consumption. The data is further illustrated in the figures below.`;
                               })()}
                             </div>
 
@@ -4541,6 +5328,7 @@ export default function DocumentEditor() {
                                           (ss.slug === 'tariffs' && tariffs.length > 0) ||
                                           (ss.slug === 'bills' && bills.length > 0) ||
                                           (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                          (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) ||
                                           (ss.slug && ss.slug.startsWith('device_category_') && 
                                            deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
                                         tableNum++;
@@ -4751,13 +5539,172 @@ export default function DocumentEditor() {
                               );
                             })()}
 
-                            {/* Analysis text */}
+                            {/* Conclusion paragraph */}
                             {electricityBalanceAnalysis && (
-                              <div style={{ marginTop: '16px', marginBottom: '0px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
+                              <div style={{ marginTop: '30px', marginBottom: '0px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
                                 {electricityBalanceAnalysis}
                               </div>
                             )}
                           </>
+                        ) : subsection.slug === 'energy_balance' && energyBalanceTableData.length > 0 ? (
+                          <>
+                            {/* Analysis paragraph first */}
+                            {energyBalanceAnalysis && (
+                              <div style={{ marginBottom: '20px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
+                                {energyBalanceAnalysis.replace(/<[^>]*>/g, '').trim()}
+                              </div>
+                            )}
+
+                            {/* Energy Balance Summary Table */}
+                            <div style={{ marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                              Table {(() => {
+                                // Calculate table number - count tables before this one
+                                let tableNum = 1;
+                                for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                  const sec = sections[sIdx];
+                                  if (sec.subsections) {
+                                    for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                      const ss = sec.subsections[ssIdx];
+                                      if (sIdx === sectionIndex && ssIdx === subsectionIndex) break;
+                                      if ((ss.slug === 'abbreviations' && abbreviations.length > 0) ||
+                                          (ss.slug === 'tariffs' && tariffs.length > 0) ||
+                                          (ss.slug === 'bills' && bills.length > 0) ||
+                                          (ss.slug === 'electricity_balance' && electricityBalance.length > 0) ||
+                          (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) ||
+                                          (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) ||
+                                          (ss.slug === 'general_recommendations' && generalRecommendations.length > 0) ||
+                                          (ss.slug && ss.slug.startsWith('device_category_') && 
+                                           deviceCategoryTables[parseInt(ss.slug.replace('device_category_', ''), 10)]?.rows.length > 0)) {
+                                        tableNum++;
+                                      }
+                                    }
+                                  }
+                                }
+                                return tableNum;
+                              })()}: Energy Balance Summary
+                            </div>
+                            <div style={{ overflowX: 'auto', marginBottom: '20px' }}>
+                              <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000', minWidth: '600px' }}>
+                                <thead>
+                                  <tr>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left', whiteSpace: 'nowrap' }}>Energy Source</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', whiteSpace: 'nowrap' }}>Consumption</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', whiteSpace: 'nowrap' }}>Cost (NIS)</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', whiteSpace: 'nowrap' }}>Energy (kWh)</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', whiteSpace: 'nowrap' }}>Percentage</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {energyBalanceTableData.map((row, idx) => {
+                                    const isTotal = row.sourceName === 'Total';
+                                    return (
+                                      <tr key={idx}>
+                                        <td style={{ backgroundColor: isTotal ? '#f0f0f0' : 'white', padding: '8px 12px', border: '1px solid #000000', fontWeight: isTotal ? 'bold' : 'normal' }}>
+                                          {row.sourceName}
+                                        </td>
+                                        <td style={{ backgroundColor: isTotal ? '#f0f0f0' : 'white', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: isTotal ? 'bold' : 'normal' }}>
+                                          {isTotal ? '-' : row.consumption.toLocaleString()}
+                                        </td>
+                                        <td style={{ backgroundColor: isTotal ? '#f0f0f0' : 'white', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: isTotal ? 'bold' : 'normal' }}>
+                                          {row.cost > 0 ? row.cost.toLocaleString() : '-'}
+                                        </td>
+                                        <td style={{ backgroundColor: isTotal ? '#f0f0f0' : 'white', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: isTotal ? 'bold' : 'normal' }}>
+                                          {row.energyKwh > 0 ? row.energyKwh.toLocaleString() : '-'}
+                                        </td>
+                                        <td style={{ backgroundColor: isTotal ? '#f0f0f0' : 'white', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: isTotal ? 'bold' : 'normal' }}>
+                                          {row.percentage > 0 ? `${row.percentage}%` : '-'}
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+
+                            {/* Pie Chart */}
+                            {energyBalanceTableData.filter(row => row.sourceName !== 'Total').length > 0 && (
+                              <div style={{ marginTop: '50px', marginBottom: '10px' }}>
+                                <div ref={energyBalanceChartRef} style={{ width: '100%', height: '400px' }}>
+                                  <ResponsiveContainer width="100%" height="100%">
+                                    <PieChart>
+                                      <Pie
+                                        data={energyBalanceTableData.filter(row => row.sourceName !== 'Total')}
+                                        dataKey="percentage"
+                                        nameKey="sourceName"
+                                        cx="50%"
+                                        cy="50%"
+                                        outerRadius={120}
+                                        label={({ name, percent }) => `${name}: ${(percent * 100).toFixed(0)}%`}
+                                      >
+                                        {energyBalanceTableData.filter(row => row.sourceName !== 'Total').map((entry, index) => {
+                                          const colors = ['#228B22', '#32CD32', '#90EE90', '#98FB98', '#ADFF2F', '#7CFC00', '#00FF00', '#00CED1'];
+                                          return <Cell key={`cell-${index}`} fill={colors[index % colors.length]} />;
+                                        })}
+                                      </Pie>
+                                      <Tooltip formatter={(value: number) => `${value}%`} />
+                                    </PieChart>
+                                  </ResponsiveContainer>
+                                </div>
+                                {/* Figure caption */}
+                                <div style={{ textAlign: 'center', marginTop: '4px', marginBottom: '0px', fontSize: '14px', fontWeight: 'bold' }}>
+                                  {(() => {
+                                    // Calculate figure number by counting figures before this one
+                                    let figureNum = 1;
+                                    for (let sIdx = 0; sIdx <= sectionIndex; sIdx++) {
+                                      const sec = sections[sIdx];
+                                      if (sec.subsections) {
+                                        for (let ssIdx = 0; ssIdx < sec.subsections.length; ssIdx++) {
+                                          const ss = sec.subsections[ssIdx];
+                                          if (sIdx === sectionIndex && ssIdx === subsectionIndex && ss.slug === 'energy_balance') break;
+                                          // Count charts (bills with chart)
+                                          if (ss.slug === 'bills' && bills.length > 0) {
+                                            figureNum++;
+                                          }
+                                          // Count electricity balance charts (pie + sankey)
+                                          if (ss.slug === 'electricity_balance' && electricityBalance.length > 0) {
+                                            figureNum += 2; // Both pie and sankey
+                                          }
+                                          // Count energy balance chart
+                                          if (ss.slug === 'energy_balance' && energyBalanceTableData.length > 0) {
+                                            figureNum++; // Pie chart
+                                          }
+                                          // Count images
+                                          if (ss.subsection_type === 'images' && ss.images) {
+                                            const imgData = Array.isArray(ss.images) ? ss.images : (typeof ss.images === 'string' ? JSON.parse(ss.images || '[]') : []);
+                                            figureNum += imgData.length;
+                                          }
+                                        }
+                                      }
+                                    }
+                                    return `Figure ${figureNum}: Energy Balance by Source`;
+                                  })()}
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        ) : subsection.slug === 'general_recommendations' ? (
+                          generalRecommendations.length > 0 ? (
+                            <div style={{ padding: '0 20px', marginBottom: '20px' }}>
+                              <ul style={{ 
+                                listStyleType: 'disc', 
+                                paddingLeft: '30px', 
+                                margin: 0,
+                                fontSize: '14px',
+                                lineHeight: '1.8',
+                                textAlign: 'left'
+                              }}>
+                                {generalRecommendations.map((rec, idx) => (
+                                  <li key={idx} style={{ marginBottom: '8px', color: '#000000' }}>
+                                    {rec.text}
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          ) : (
+                            <div style={{ padding: '0 20px', marginBottom: '20px', fontSize: '14px', color: '#666', fontStyle: 'italic' }}>
+                              No general recommendations available. Please add recommendations in the property view.
+                            </div>
+                          )
                         ) : subsection.subsection_type === 'images' ? (
                           (() => {
                             console.log('Rendering images subsection:', subsection.id, 'Type:', subsection.subsection_type, 'Images field:', subsection.images, 'Full subsection:', subsection);
@@ -4984,6 +5931,788 @@ export default function DocumentEditor() {
             </div>
           </div>
         </div>
+        
+        {/* Drawer - Opens from right, takes 30% of screen */}
+        <div
+          style={{
+            position: 'fixed',
+            top: 0,
+            right: 0,
+            width: '30%',
+            height: '100vh',
+            backgroundColor: '#ffffff',
+            boxShadow: '-2px 0 8px rgba(0,0,0,0.15)',
+            zIndex: 1001,
+            display: 'flex',
+            flexDirection: 'column',
+            transition: 'transform 0.3s ease',
+            transform: isDrawerOpen ? 'translateX(0)' : 'translateX(100%)'
+          }}
+        >
+            {/* Drawer Header */}
+            <div
+              style={{
+                padding: '16px 20px',
+                borderBottom: '1px solid #e5e7eb',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                backgroundColor: '#f9fafb'
+              }}
+            >
+              <h2 style={{ margin: 0, fontSize: '18px', fontWeight: 600, color: '#1f2937' }}>
+                Chat with AI
+              </h2>
+              <button
+                onClick={() => setIsDrawerOpen(false)}
+                style={{
+                  background: 'none',
+                  border: 'none',
+                  fontSize: '24px',
+                  cursor: 'pointer',
+                  color: '#6b7280',
+                  padding: '4px 8px',
+                  borderRadius: '4px',
+                  transition: 'background-color 0.2s'
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.backgroundColor = '#e5e7eb';
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.backgroundColor = 'transparent';
+                }}
+                aria-label="Close drawer"
+              >
+                ×
+              </button>
+            </div>
+            
+            {/* Drawer Content */}
+            <div
+              ref={drawerContentRef}
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: '20px',
+                display: 'flex',
+                flexDirection: 'column'
+              }}
+            >
+              {/* Chat messages area */}
+              <div style={{ flex: 1, overflowY: 'auto', padding: '10px 0' }}>
+                {chatMessages.length === 0 ? (
+                  <div style={{ 
+                    display: 'flex', 
+                    alignItems: 'center', 
+                    justifyContent: 'center', 
+                    height: '100%',
+                    color: '#9ca3af',
+                    fontSize: '14px'
+                  }}>
+                    Start a conversation...
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    {chatMessages.map((msg, idx) => {
+                      const isLastMessage = idx === chatMessages.length - 1;
+                      const isStreaming = isLastMessage && msg.role === 'assistant' && isLoadingChat;
+                      const showCopyButton = msg.role === 'assistant' && !isStreaming && msg.content.trim().length > 0;
+                      
+                      return (
+                        <div
+                          key={idx}
+                          style={{
+                            alignSelf: msg.role === 'user' ? 'flex-end' : 'flex-start',
+                            maxWidth: '80%',
+                            position: 'relative'
+                          }}
+                        >
+                          {showCopyButton && (
+                            <button
+                              onClick={async (e) => {
+                                try {
+                                  await navigator.clipboard.writeText(msg.content);
+                                  // Optional: Show a brief success message
+                                  const button = e.currentTarget;
+                                  const originalColor = button.style.color;
+                                  button.style.color = '#22c55e';
+                                  setTimeout(() => {
+                                    button.style.color = originalColor;
+                                  }, 1000);
+                                } catch (err) {
+                                  console.error('Failed to copy text:', err);
+                                }
+                              }}
+                              style={{
+                                position: 'absolute',
+                                top: '8px',
+                                right: '8px',
+                                background: 'rgba(255, 255, 255, 0.9)',
+                                border: '1px solid #e5e7eb',
+                                borderRadius: '4px',
+                                padding: '4px 6px',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '12px',
+                                color: '#6b7280',
+                                transition: 'all 0.2s ease',
+                                zIndex: 10
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.backgroundColor = '#f3f4f6';
+                                e.currentTarget.style.borderColor = '#d1d5db';
+                                e.currentTarget.style.color = '#374151';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.backgroundColor = 'rgba(255, 255, 255, 0.9)';
+                                e.currentTarget.style.borderColor = '#e5e7eb';
+                                e.currentTarget.style.color = '#6b7280';
+                              }}
+                              title="Copy to clipboard"
+                            >
+                              <FaCopy size={12} />
+                            </button>
+                          )}
+                          <div
+                            style={{
+                              padding: '12px 16px',
+                              borderRadius: '8px',
+                              backgroundColor: msg.role === 'user' ? '#2563eb' : '#f3f4f6',
+                              color: msg.role === 'user' ? '#ffffff' : '#1f2937',
+                              fontSize: '14px',
+                              lineHeight: '1.5',
+                              whiteSpace: 'pre-wrap',
+                              wordWrap: 'break-word',
+                              paddingTop: showCopyButton ? '32px' : '12px'
+                            }}
+                          >
+                            {msg.content}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {isLoadingChat && (
+                      <div
+                        style={{
+                          alignSelf: 'flex-start',
+                          maxWidth: '80%',
+                          padding: '12px 16px',
+                          borderRadius: '8px',
+                          backgroundColor: '#f3f4f6',
+                          color: '#1f2937',
+                          fontSize: '14px'
+                        }}
+                      >
+                        <span>Thinking...</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+              
+              {/* Action buttons above text area */}
+              <div style={{ padding: '8px 4px 4px 4px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <button
+                  onClick={() => setIsAddToContextModalOpen(true)}
+                  style={{
+                    padding: '6px 12px',
+                    fontSize: '12px',
+                    fontWeight: '500',
+                    color: '#2563eb',
+                    backgroundColor: 'transparent',
+                    border: '1px solid #2563eb',
+                    borderRadius: '6px',
+                    cursor: 'pointer',
+                    transition: 'all 0.2s ease'
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.backgroundColor = '#eff6ff';
+                    e.currentTarget.style.borderColor = '#1d4ed8';
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.backgroundColor = 'transparent';
+                    e.currentTarget.style.borderColor = '#2563eb';
+                  }}
+                >
+                  Add to Context
+                </button>
+                
+                {/* Clear conversation button - only visible when there are messages */}
+                {chatMessages.length > 0 && (
+                  <button
+                    onClick={async () => {
+                      if (reportId && window.confirm('Are you sure you want to clear this conversation?')) {
+                        try {
+                          const apiUrl = getApiUrl();
+                          const token = getAuthToken();
+                          
+                          const response = await fetch(`${apiUrl}/chat/conversation/${reportId}`, {
+                            method: 'DELETE',
+                            headers: {
+                              'Authorization': token ? `Bearer ${token}` : '',
+                            },
+                          });
+
+                          if (response.ok) {
+                            setChatMessages([]);
+                            showNotification('Conversation cleared', 'success');
+                          } else {
+                            showNotification('Failed to clear conversation', 'error');
+                          }
+                        } catch (error) {
+                          console.error('Error clearing conversation:', error);
+                          showNotification('Failed to clear conversation', 'error');
+                        }
+                      }
+                    }}
+                    style={{
+                      padding: '6px 12px',
+                      fontSize: '12px',
+                      fontWeight: '500',
+                      color: '#6b7280',
+                      backgroundColor: 'transparent',
+                      border: '1px solid #d1d5db',
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      transition: 'all 0.2s ease'
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = '#f3f4f6';
+                      e.currentTarget.style.borderColor = '#9ca3af';
+                      e.currentTarget.style.color = '#374151';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = 'transparent';
+                      e.currentTarget.style.borderColor = '#d1d5db';
+                      e.currentTarget.style.color = '#6b7280';
+                    }}
+                  >
+                    Clear Conversation
+                  </button>
+                )}
+              </div>
+              
+              {/* Selected context items display */}
+              {(contextOptions.abbreviations || 
+                contextOptions.tariffs || 
+                contextOptions.summary || 
+                contextOptions.introduction || 
+                contextOptions.energyBills || 
+                contextOptions.deviceCategories.length > 0) && (
+                <div style={{ 
+                  padding: '8px 4px', 
+                  marginTop: '4px',
+                  marginBottom: '4px',
+                  backgroundColor: '#f0f9ff',
+                  border: '1px solid #bae6fd',
+                  borderRadius: '6px',
+                  fontSize: '12px'
+                }}>
+                  <div style={{ 
+                    color: '#0369a1', 
+                    fontWeight: '500', 
+                    marginBottom: '6px',
+                    fontSize: '11px',
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.5px'
+                  }}>
+                    Context items for next message:
+                  </div>
+                  <div style={{ 
+                    display: 'flex', 
+                    flexWrap: 'wrap', 
+                    gap: '6px' 
+                  }}>
+                    {contextOptions.abbreviations && (
+                      <span 
+                        onClick={() => setContextOptions(prev => ({ ...prev, abbreviations: false }))}
+                        style={{
+                          padding: '4px 8px',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          fontWeight: '500',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'background-color 0.2s'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = '#1d4ed8';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = '#2563eb';
+                        }}
+                        title="Click to remove"
+                      >
+                        Abbreviations
+                        <span style={{ fontSize: '10px', marginLeft: '2px' }}>×</span>
+                      </span>
+                    )}
+                    {contextOptions.tariffs && (
+                      <span 
+                        onClick={() => setContextOptions(prev => ({ ...prev, tariffs: false }))}
+                        style={{
+                          padding: '4px 8px',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          fontWeight: '500',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'background-color 0.2s'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = '#1d4ed8';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = '#2563eb';
+                        }}
+                        title="Click to remove"
+                      >
+                        Tariffs
+                        <span style={{ fontSize: '10px', marginLeft: '2px' }}>×</span>
+                      </span>
+                    )}
+                    {contextOptions.summary && (
+                      <span 
+                        onClick={() => setContextOptions(prev => ({ ...prev, summary: false }))}
+                        style={{
+                          padding: '4px 8px',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          fontWeight: '500',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'background-color 0.2s'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = '#1d4ed8';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = '#2563eb';
+                        }}
+                        title="Click to remove"
+                      >
+                        Summary
+                        <span style={{ fontSize: '10px', marginLeft: '2px' }}>×</span>
+                      </span>
+                    )}
+                    {contextOptions.introduction && (
+                      <span 
+                        onClick={() => setContextOptions(prev => ({ ...prev, introduction: false }))}
+                        style={{
+                          padding: '4px 8px',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          fontWeight: '500',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'background-color 0.2s'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = '#1d4ed8';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = '#2563eb';
+                        }}
+                        title="Click to remove"
+                      >
+                        Introduction
+                        <span style={{ fontSize: '10px', marginLeft: '2px' }}>×</span>
+                      </span>
+                    )}
+                    {contextOptions.energyBills && (
+                      <span 
+                        onClick={() => setContextOptions(prev => ({ ...prev, energyBills: false }))}
+                        style={{
+                          padding: '4px 8px',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          borderRadius: '4px',
+                          fontSize: '11px',
+                          fontWeight: '500',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '6px',
+                          transition: 'background-color 0.2s'
+                        }}
+                        onMouseEnter={(e) => {
+                          e.currentTarget.style.backgroundColor = '#1d4ed8';
+                        }}
+                        onMouseLeave={(e) => {
+                          e.currentTarget.style.backgroundColor = '#2563eb';
+                        }}
+                        title="Click to remove"
+                      >
+                        Energy Bills
+                        <span style={{ fontSize: '10px', marginLeft: '2px' }}>×</span>
+                      </span>
+                    )}
+                    {contextOptions.deviceCategories.length > 0 && 
+                      contextOptions.deviceCategories.map(categoryId => {
+                        const category = deviceCategories.find(cat => cat.id === categoryId);
+                        return category ? (
+                          <span 
+                            key={categoryId}
+                            onClick={() => setContextOptions(prev => ({
+                              ...prev,
+                              deviceCategories: prev.deviceCategories.filter(id => id !== categoryId)
+                            }))}
+                            style={{
+                              padding: '4px 8px',
+                              backgroundColor: '#2563eb',
+                              color: '#ffffff',
+                              borderRadius: '4px',
+                              fontSize: '11px',
+                              fontWeight: '500',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '6px',
+                              transition: 'background-color 0.2s'
+                            }}
+                            onMouseEnter={(e) => {
+                              e.currentTarget.style.backgroundColor = '#1d4ed8';
+                            }}
+                            onMouseLeave={(e) => {
+                              e.currentTarget.style.backgroundColor = '#2563eb';
+                            }}
+                            title="Click to remove"
+                          >
+                            {category.name}
+                            <span style={{ fontSize: '10px', marginLeft: '2px' }}>×</span>
+                          </span>
+                        ) : null;
+                      })
+                    }
+                  </div>
+                </div>
+              )}
+              
+              {/* Text input area at the bottom */}
+              <div style={{ padding: '8px 4px', position: 'relative', backgroundColor: '#ffffff' }}>
+                <textarea
+                  ref={textareaRef}
+                  placeholder="Type your message..."
+                  value={chatMessage}
+                  onChange={(e) => {
+                    setChatMessage(e.target.value);
+                    // Auto-resize textarea
+                    const textarea = e.target;
+                    textarea.style.height = 'auto';
+                    const drawerHeight = drawerContentRef.current?.clientHeight || window.innerHeight;
+                    const maxHeight = drawerHeight * 0.5; // 50% of drawer height
+                    const newHeight = Math.min(textarea.scrollHeight, maxHeight);
+                    textarea.style.height = `${newHeight}px`;
+                    textarea.style.overflowY = textarea.scrollHeight > maxHeight ? 'auto' : 'hidden';
+                  }}
+                  style={{
+                    width: 'calc(100% - 8px)',
+                    padding: '12px 12px 40px 12px',
+                    borderRadius: '8px',
+                    border: '1px solid #c0c0c0',
+                    backgroundColor: '#ffffff',
+                    fontSize: '14px',
+                    fontFamily: 'inherit',
+                    resize: 'none',
+                    outline: 'none',
+                    minHeight: '78px',
+                    boxShadow: 'none',
+                    overflowY: 'hidden'
+                  }}
+                  onFocus={(e) => {
+                    e.currentTarget.style.borderColor = '#a0a0a0';
+                  }}
+                  onBlur={(e) => {
+                    e.currentTarget.style.borderColor = '#c0c0c0';
+                  }}
+                />
+                {/* Container for counter and send button */}
+                <div style={{
+                  position: 'absolute',
+                  bottom: '18px',
+                  left: '10px',
+                  height: '30px',
+                  display: 'flex',
+                  width: 'calc(100% - 19px)',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  padding: '0px 12px',
+                  background: '#fff',
+                  borderRadius: '0px 0px 8px 8px'
+                }}>
+                  {/* Character counter - positioned on the left */}
+                  {chatMessage.length > 0 && (
+                    <div style={{ 
+                      fontSize: '12px',
+                      color: '#9ca3af',
+                      pointerEvents: 'none'
+                    }}>
+                      {chatMessage.length} character{chatMessage.length !== 1 ? 's' : ''}
+                    </div>
+                  )}
+                  {chatMessage.length === 0 && <div></div>}
+                  {/* Send/Stop button - positioned on the right */}
+                  {!isLoadingChat ? (
+                    <button
+                    onClick={async () => {
+                      if (chatMessage.trim().length > 0) {
+                        const userMessage = chatMessage.trim();
+                        setChatMessage('');
+                        
+                        // Capture context options before resetting (they're only for the current API call)
+                        const currentContextOptions = { ...contextOptions };
+                        
+                        // Reset context options after sending
+                        setContextOptions({
+                          abbreviations: false,
+                          tariffs: false,
+                          summary: false,
+                          introduction: false,
+                          energyBills: false,
+                          deviceCategories: []
+                        });
+                        
+                        // Add user message to chat
+                        setChatMessages(prev => [...prev, { role: 'user', content: userMessage }]);
+                        setIsLoadingChat(true);
+                        
+                        // Create AbortController for cancellation
+                        const controller = new AbortController();
+                        setAbortController(controller);
+                        
+                        try {
+                          const apiUrl = getApiUrl();
+                          const token = getAuthToken();
+                          
+                          if (!reportId) {
+                            throw new Error('Report ID is required');
+                          }
+                          
+                          const response = await fetch(`${apiUrl}/chat`, {
+                            method: 'POST',
+                            headers: {
+                              'Content-Type': 'application/json',
+                              'Authorization': token ? `Bearer ${token}` : '',
+                              'Accept': 'text/event-stream',
+                            },
+                            body: JSON.stringify({
+                              message: userMessage,
+                              report_id: reportId,
+                              settings: {
+                                abbreviations: currentContextOptions.abbreviations,
+                                tariffs: currentContextOptions.tariffs,
+                                summary: currentContextOptions.summary,
+                                introduction: currentContextOptions.introduction,
+                                energyBills: currentContextOptions.energyBills,
+                                deviceCategories: currentContextOptions.deviceCategories
+                              }
+                            }),
+                            signal: controller.signal,
+                          });
+
+                        if (!response.ok) {
+                          throw new Error('Failed to get response from AI');
+                        }
+
+                        const reader = response.body?.getReader();
+                        const decoder = new TextDecoder();
+                        
+                        // Add assistant message placeholder
+                        setChatMessages(prev => [...prev, { role: 'assistant', content: '' }]);
+
+                        if (reader) {
+                          let assistantMessage = '';
+                          let buffer = '';
+                          
+                          const updateMessage = (content: string) => {
+                            assistantMessage = content;
+                            setChatMessages(prev => {
+                              const updated = [...prev];
+                              const lastIndex = updated.length - 1;
+                              if (lastIndex >= 0 && updated[lastIndex].role === 'assistant') {
+                                updated[lastIndex] = {
+                                  role: 'assistant',
+                                  content: assistantMessage
+                                };
+                              }
+                              return updated;
+                            });
+                          };
+                          
+                          while (true) {
+                            const { done, value } = await reader.read();
+                            
+                            if (done) break;
+                            
+                            const chunk = decoder.decode(value, { stream: true });
+                            buffer += chunk;
+                            
+                            // Process complete lines
+                            const lines = buffer.split('\n');
+                            // Keep the last incomplete line in buffer
+                            buffer = lines.pop() || '';
+                            
+                            for (const line of lines) {
+                              if (line.startsWith('data: ')) {
+                                const data = line.substring(6).trim();
+                                
+                                if (data === '[DONE]') {
+                                  continue;
+                                }
+                                
+                                if (data) {
+                                  try {
+                                    const parsed = JSON.parse(data);
+                                    
+                                    if (parsed.content) {
+                                      assistantMessage += parsed.content;
+                                      updateMessage(assistantMessage);
+                                    } else if (parsed.error) {
+                                      throw new Error(parsed.error);
+                                    }
+                                  } catch (e) {
+                                    // Skip invalid JSON - might be partial data
+                                    console.warn('Failed to parse SSE data:', data, e);
+                                  }
+                                }
+                              }
+                            }
+                          }
+                          
+                          // Process any remaining buffer
+                          if (buffer.trim()) {
+                            const line = buffer.trim();
+                            if (line.startsWith('data: ')) {
+                              const data = line.substring(6).trim();
+                              if (data && data !== '[DONE]') {
+                                try {
+                                  const parsed = JSON.parse(data);
+                                  if (parsed.content) {
+                                    assistantMessage += parsed.content;
+                                    updateMessage(assistantMessage);
+                                  }
+                                } catch (e) {
+                                  // Ignore parse errors for incomplete data
+                                }
+                              }
+                            }
+                          }
+                        }
+                      } catch (error: any) {
+                        // Don't show error if it was aborted
+                        if (error.name !== 'AbortError') {
+                          console.error('Error sending message:', error);
+                          setChatMessages(prev => [...prev, { 
+                            role: 'assistant', 
+                            content: 'Sorry, I encountered an error. Please try again.' 
+                          }]);
+                        }
+                      } finally {
+                        setIsLoadingChat(false);
+                        setAbortController(null);
+                      }
+                    }
+                  }}
+                  disabled={chatMessage.trim().length === 0}
+                  style={{
+                    width: '28px',
+                    height: '28px',
+                    borderRadius: '50%',
+                    border: '1px solid #c0c0c0',
+                    backgroundColor: '#ffffff',
+                    color: '#808080',
+                    cursor: chatMessage.trim().length > 0 ? 'pointer' : 'not-allowed',
+                    opacity: chatMessage.trim().length > 0 ? 1 : 0.8,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    transition: 'all 0.2s ease',
+                    padding: 0,
+                    lineHeight: 0,
+                    pointerEvents: 'auto',
+                    position: 'relative',
+                    zIndex: 10
+                  }}
+                  onMouseEnter={(e) => {
+                    if (chatMessage.trim().length > 0) {
+                      e.currentTarget.style.backgroundColor = '#22c55e';
+                      e.currentTarget.style.borderColor = '#22c55e';
+                      e.currentTarget.style.color = '#ffffff';
+                    }
+                  }}
+                  onMouseLeave={(e) => {
+                    if (chatMessage.trim().length > 0) {
+                      e.currentTarget.style.backgroundColor = '#ffffff';
+                      e.currentTarget.style.borderColor = '#c0c0c0';
+                      e.currentTarget.style.color = '#808080';
+                    }
+                  }}
+                  >
+                    <FaPaperPlane size={14} style={{ margin: 0, padding: 0 }} />
+                  </button>
+                  ) : (
+                    <button
+                    onClick={() => {
+                      if (abortController) {
+                        abortController.abort();
+                        setIsLoadingChat(false);
+                        setAbortController(null);
+                      }
+                    }}
+                    style={{
+                      width: '28px',
+                      height: '28px',
+                      borderRadius: '50%',
+                      border: '1px solid #c0c0c0',
+                      backgroundColor: '#ffffff',
+                      color: '#ef4444',
+                      cursor: 'pointer',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      transition: 'all 0.2s ease',
+                      padding: 0,
+                      lineHeight: 0,
+                      pointerEvents: 'auto',
+                      position: 'relative',
+                      zIndex: 10
+                    }}
+                    onMouseEnter={(e) => {
+                      e.currentTarget.style.backgroundColor = '#ef4444';
+                      e.currentTarget.style.borderColor = '#ef4444';
+                      e.currentTarget.style.color = '#ffffff';
+                    }}
+                    onMouseLeave={(e) => {
+                      e.currentTarget.style.backgroundColor = '#ffffff';
+                      e.currentTarget.style.borderColor = '#c0c0c0';
+                      e.currentTarget.style.color = '#ef4444';
+                    }}
+                  >
+                    <FaStop size={14} style={{ margin: 0, padding: 0 }} />
+                  </button>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
       </div>
     </>
   );

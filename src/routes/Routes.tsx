@@ -38,6 +38,7 @@ import PropertyUsageView from '../Pages/ViewPages/PropertyUsageView';
 import CategoryView from '../Pages/ViewPages/CategoryView';
 import Login from '../Pages/Auth/Login';
 import ProtectedRoute from '../Components/ProtectedRoute';
+import EquationDemo from "../Pages/Demos/EquationDemo";
 
 // Wrapper component to pass settingsType as prop
 const LookupFormWrapper: React.FC<{ settingsType: string }> = ({ settingsType }) => {
@@ -95,6 +96,9 @@ const Routes: React.FC = () => (
         <Route path="/tariffs/add" element={<ProtectedRoute><AddTariffForm /></ProtectedRoute>} />
         <Route path="/tariffs/edit/:id" element={<ProtectedRoute><EditTariffForm /></ProtectedRoute>} />
         <Route path="/tariffs/bulk" element={<ProtectedRoute><BulkTariffForm /></ProtectedRoute>} />
+
+        {/* Demos */}
+        <Route path="/demo/equations" element={<ProtectedRoute><EquationDemo /></ProtectedRoute>} />
 
 
           {/* <Route path="/documents" element={<DocumentsList />} /> */}

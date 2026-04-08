@@ -14,6 +14,11 @@ type LoadingTabsState = {
   fixes: boolean;
 };
 
+type HvacDetails = {
+  totalConditionedSpaceM2: string;
+  notes: string;
+};
+
 interface PropertyDevice {
   id: number;
   property_id: number;
@@ -49,6 +54,7 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
   const [efficientReplacements, setEfficientReplacements] = useState<Array<any>>([]);
   const [unnecessaryDevices, setUnnecessaryDevices] = useState<Array<any>>([]);
   const [necessaryFixes, setNecessaryFixes] = useState<Array<any>>([]);
+  const [costOfEnhancements, setCostOfEnhancements] = useState<string>("");
   const [activeTab, setActiveTab] = useState<'summary' | 'replacements' | 'delamping' | 'fixes'>('summary');
   const [loadingTabs, setLoadingTabs] = useState<LoadingTabsState>({
     summary: false,
@@ -59,6 +65,8 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
   const [replacementInvestments, setReplacementInvestments] = useState<{ [key: number]: number }>({});
   const hasFetchedRef = useRef<Set<string>>(new Set());
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set()); // Track which categories show all devices
+  const [hvacDetailsModal, setHvacDetailsModal] = useState<{ categoryId: string; categoryName: string } | null>(null);
+  const [hvacDetailsByCategory, setHvacDetailsByCategory] = useState<Record<string, HvacDetails>>({});
   const categoriesKeys = (!isLoading && !isError) ? categoriesList.filter(((cat: { id: string; })=>categories.indexOf(cat.id) === -1)) : [];
   const handleAddCategory = (cat: any)=>{
     setCategories([...categories, cat])
@@ -183,6 +191,27 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
     console.log(JSON.stringify(categoriesDetails))
   },[categoriesDetails])
 
+  const isHvacCategory = useCallback((name: string) => {
+    const normalized = (name || '').toLowerCase();
+    return normalized.includes('hvac') || normalized.includes('havac');
+  }, []);
+
+  const getHvacDetailsStorageKey = useCallback((categoryId: string) => {
+    return propertyId ? `hvac_details_${propertyId}_${categoryId}` : `hvac_details_${categoryId}`;
+  }, [propertyId]);
+
+  const loadHvacDetailsFromStorage = useCallback((categoryId: string): HvacDetails | null => {
+    try {
+      const raw = localStorage.getItem(getHvacDetailsStorageKey(categoryId));
+      if (!raw) return null;
+      const parsed = JSON.parse(raw);
+      return parsed as HvacDetails;
+    } catch (e) {
+      console.warn('Failed to load HVAC details from storage:', e);
+      return null;
+    }
+  }, [getHvacDetailsStorageKey]);
+
   // Group saved devices by category
   const devicesByCategory: { [key: string]: PropertyDevice[] } = {};
   savedDevices.forEach(device => {
@@ -208,23 +237,42 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
               
               return (
                 <div key={categoryId} style={{ marginBottom: "20px", border: "1px solid #ddd", padding: "15px", borderRadius: "5px" }}>
-                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px", gap: "10px", flexWrap: "wrap" }}>
                     <h4 style={{ margin: 0 }}>{categoryName}</h4>
-                    <button
-                      onClick={() => setRecommendationsModal({ categoryId, categoryName })}
-                      style={{
-                        padding: "8px 16px",
-                        backgroundColor: "#007bff",
-                        color: "white",
-                        border: "none",
-                        borderRadius: "4px",
-                        cursor: "pointer",
-                        fontSize: "14px",
-                        fontWeight: "500"
-                      }}
-                    >
-                      Generate Recommendations
-                    </button>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      {isHvacCategory(categoryName) && (
+                        <button
+                          onClick={() => setHvacDetailsModal({ categoryId, categoryName })}
+                          style={{
+                            padding: "8px 16px",
+                            backgroundColor: "#6c757d",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            cursor: "pointer",
+                            fontSize: "14px",
+                            fontWeight: "500"
+                          }}
+                        >
+                          HVAC Details
+                        </button>
+                      )}
+                      <button
+                        onClick={() => setRecommendationsModal({ categoryId, categoryName })}
+                        style={{
+                          padding: "8px 16px",
+                          backgroundColor: "#007bff",
+                          color: "white",
+                          border: "none",
+                          borderRadius: "4px",
+                          cursor: "pointer",
+                          fontSize: "14px",
+                          fontWeight: "500"
+                        }}
+                      >
+                        Generate Recommendations
+                      </button>
+                    </div>
                   </div>
                   <table border={1} style={{ width: "100%", borderCollapse: "collapse" }}>
                     <thead>
@@ -342,6 +390,32 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
         setReplacementInvestments={setReplacementInvestments}
       />
     )}
+    {hvacDetailsModal && (
+      <HvacDetailsModal
+        categoryName={hvacDetailsModal.categoryName}
+        initialDetails={
+          hvacDetailsByCategory[hvacDetailsModal.categoryId] ||
+          loadHvacDetailsFromStorage(hvacDetailsModal.categoryId) ||
+          undefined
+        }
+        onClose={() => setHvacDetailsModal(null)}
+        onSave={(details) => {
+          setHvacDetailsByCategory((prev) => ({
+            ...prev,
+            [hvacDetailsModal.categoryId]: details,
+          }));
+          try {
+            localStorage.setItem(
+              getHvacDetailsStorageKey(hvacDetailsModal.categoryId),
+              JSON.stringify(details)
+            );
+          } catch (e) {
+            console.warn('Failed to save HVAC details to storage:', e);
+          }
+          setHvacDetailsModal(null);
+        }}
+      />
+    )}
     </>
   );
 });
@@ -375,6 +449,118 @@ interface RecommendationsModalProps {
   setReplacementInvestments: React.Dispatch<React.SetStateAction<{ [key: number]: number }>>;
 }
 
+interface HvacDetailsModalProps {
+  categoryName: string;
+  initialDetails?: HvacDetails;
+  onClose: () => void;
+  onSave: (details: HvacDetails) => void;
+}
+
+function HvacDetailsModal({ categoryName, initialDetails, onClose, onSave }: HvacDetailsModalProps) {
+  const [details, setDetails] = useState<HvacDetails>({
+    totalConditionedSpaceM2: initialDetails?.totalConditionedSpaceM2 || '',
+    notes: initialDetails?.notes || '',
+  });
+
+  const handleChange = (field: keyof HvacDetails) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
+    setDetails((prev) => ({ ...prev, [field]: e.target.value }));
+  };
+
+  return (
+    <div style={{
+      position: "fixed",
+      top: 0,
+      left: 0,
+      right: 0,
+      bottom: 0,
+      backgroundColor: "rgba(0,0,0,0.5)",
+      display: "flex",
+      alignItems: "center",
+      justifyContent: "center",
+      zIndex: 1000
+    }}>
+      <div style={{
+        backgroundColor: "white",
+        padding: "20px",
+        borderRadius: "8px",
+        maxWidth: "600px",
+        width: "90%",
+        maxHeight: "80vh",
+        overflowY: "auto"
+      }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px" }}>
+          <h3 style={{ margin: 0 }}>HVAC Details - {categoryName}</h3>
+          <button
+            onClick={onClose}
+            style={{
+              padding: "4px 8px",
+              backgroundColor: "#dc3545",
+              color: "white",
+              border: "none",
+              borderRadius: "4px",
+              cursor: "pointer"
+            }}
+          >
+            X
+          </button>
+        </div>
+
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "12px" }}>
+          <div>
+            <label style={{ display: "block", marginBottom: "4px", fontSize: "13px" }}>Total Conditioned Space (m2)</label>
+            <input
+              type="text"
+              value={details.totalConditionedSpaceM2}
+              onChange={handleChange("totalConditionedSpaceM2")}
+              style={{ width: "100%", padding: "8px", border: "1px solid #ccc", borderRadius: "4px" }}
+              placeholder="e.g. 1200"
+            />
+          </div>
+        </div>
+
+        <div style={{ marginTop: "12px" }}>
+          <label style={{ display: "block", marginBottom: "4px", fontSize: "13px" }}>Notes</label>
+          <textarea
+            value={details.notes}
+            onChange={handleChange("notes")}
+            style={{ width: "100%", minHeight: "80px", padding: "8px", border: "1px solid #ccc", borderRadius: "4px" }}
+            placeholder="Any additional HVAC details..."
+          />
+        </div>
+
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px", marginTop: "20px" }}>
+          <button
+            onClick={onClose}
+            style={{
+              padding: "8px 16px",
+              backgroundColor: "#6c757d",
+              color: "white",
+              border: "none",
+              borderRadius: "4px",
+              cursor: "pointer"
+            }}
+          >
+            Cancel
+          </button>
+          <button
+            onClick={() => onSave(details)}
+            style={{
+              padding: "8px 16px",
+              backgroundColor: "#28a745",
+              color: "white",
+              border: "none",
+              borderRadius: "4px",
+              cursor: "pointer"
+            }}
+          >
+            Save Details
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function RecommendationsModal({
   categoryId,
   categoryName,
@@ -395,6 +581,7 @@ function RecommendationsModal({
   replacementInvestments,
   setReplacementInvestments,
 }: RecommendationsModalProps) {
+  const [costOfEnhancements, setCostOfEnhancements] = useState<string>("");
   
   // Calculate financial metrics
   const calculateFinancialMetrics = (replacement: any, investment: number) => {
@@ -426,6 +613,7 @@ function RecommendationsModal({
           setEfficientReplacements(data.recommendations_data.efficient_replacements || []);
           setUnnecessaryDevices(data.recommendations_data.unnecessary_devices || []);
           setNecessaryFixes(data.recommendations_data.necessary_fixes || []);
+          setCostOfEnhancements(data.recommendations_data.cost_of_enhancements || "");
           if (data.recommendations_data.replacement_investments) {
             setReplacementInvestments(data.recommendations_data.replacement_investments);
           }
@@ -587,6 +775,7 @@ function RecommendationsModal({
       ...existingData,
       replacement_investments: { ...(existingData.replacement_investments || {}), ...replacementInvestments },
     };
+    dataToSave.cost_of_enhancements = costOfEnhancements;
 
     // Update only the current tab's data
     if (tab === 'summary') {
@@ -742,6 +931,27 @@ function RecommendationsModal({
               ×
             </button>
           </div>
+        </div>
+
+        <div style={{ marginBottom: "20px" }}>
+          <label style={{ display: "block", marginBottom: "6px", fontWeight: "bold", fontSize: "14px" }}>
+            Cost of Enhancements
+          </label>
+          <input
+            type="text"
+            value={costOfEnhancements}
+            onChange={(e) => {
+              setCostOfEnhancements(e.target.value);
+              setUnsavedChanges((prev) => {
+                if (!prev[activeTab]) {
+                  return { ...prev, [activeTab]: true };
+                }
+                return prev;
+              });
+            }}
+            style={{ width: "260px", padding: "8px", border: "1px solid #ddd", borderRadius: "4px", fontSize: "14px" }}
+            placeholder="Enter cost"
+          />
         </div>
 
         {/* Tabs */}

@@ -65,6 +65,20 @@ const PropertyView = ()=>{
     const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
     const [recommendationOrder, setRecommendationOrder] = useState<number[]>([]);
 
+    // Energy Saving Opportunities Modal State
+    type EnergySavingRow = {
+        id: string;
+        description: string;
+        implementationCost: number;
+        savingKwhPerYear: number;
+        savingNisPerYear: number;
+    };
+    const [showEnergySavingModal, setShowEnergySavingModal] = useState(false);
+    const [energySavingRows, setEnergySavingRows] = useState<EnergySavingRow[]>([]);
+    const [loadingEnergySaving, setLoadingEnergySaving] = useState(false);
+    const [savingEnergySaving, setSavingEnergySaving] = useState(false);
+    const nextRowIdRef = useRef(0);
+
     useEffect(() => {
         if (!id) return;
         
@@ -485,6 +499,89 @@ const PropertyView = ()=>{
         setActiveFilter('all');
         setGeneratingRecommendations(false);
         setShowOriginalTooltip(null);
+    };
+
+    // Energy Saving Opportunities handlers
+    const loadEnergySavingOpportunities = async () => {
+        if (!id) return;
+        setLoadingEnergySaving(true);
+        try {
+            const response = await api.get(`/properties/${id}/energy-saving-opportunities`);
+            const list = response.data?.opportunities ?? [];
+            setEnergySavingRows(list.map((r: { id: string; description: string; implementation_cost: number; saving_kwh_per_year: number; saving_nis_per_year: number }) => ({
+                id: String(r.id),
+                description: r.description || "",
+                implementationCost: Number(r.implementation_cost) || 0,
+                savingKwhPerYear: Number(r.saving_kwh_per_year) || 0,
+                savingNisPerYear: Number(r.saving_nis_per_year) || 0,
+            })));
+        } catch (err: any) {
+            showNotification(err?.response?.data?.error ?? err?.message ?? "Failed to load opportunities", "error");
+            setEnergySavingRows([]);
+        } finally {
+            setLoadingEnergySaving(false);
+        }
+    };
+
+    const handleOpenEnergySavingModal = async () => {
+        setShowEnergySavingModal(true);
+        await loadEnergySavingOpportunities();
+    };
+
+    const handleCloseEnergySavingModal = () => {
+        setShowEnergySavingModal(false);
+    };
+
+    const handleSaveEnergySavingOpportunities = async () => {
+        if (!id) return;
+        setSavingEnergySaving(true);
+        try {
+            const payload = {
+                opportunities: energySavingRows.map(r => ({
+                    description: r.description,
+                    implementation_cost: r.implementationCost,
+                    saving_kwh_per_year: r.savingKwhPerYear,
+                    saving_nis_per_year: r.savingNisPerYear,
+                })),
+            };
+            const response = await api.post(`/properties/${id}/energy-saving-opportunities`, payload);
+            const list = response.data?.opportunities ?? [];
+            setEnergySavingRows(list.map((r: { id: string; description: string; implementation_cost: number; saving_kwh_per_year: number; saving_nis_per_year: number }) => ({
+                id: String(r.id),
+                description: r.description || "",
+                implementationCost: Number(r.implementation_cost) || 0,
+                savingKwhPerYear: Number(r.saving_kwh_per_year) || 0,
+                savingNisPerYear: Number(r.saving_nis_per_year) || 0,
+            })));
+            showNotification("Energy saving opportunities saved.", "success");
+        } catch (err: any) {
+            showNotification(err?.response?.data?.error ?? err?.message ?? "Failed to save", "error");
+        } finally {
+            setSavingEnergySaving(false);
+        }
+    };
+
+    const addEnergySavingRow = () => {
+        setEnergySavingRows(prev => [...prev, {
+            id: `row-${++nextRowIdRef.current}`,
+            description: "",
+            implementationCost: 0,
+            savingKwhPerYear: 0,
+            savingNisPerYear: 0,
+        }]);
+    };
+
+    const deleteEnergySavingRow = (rowId: string) => {
+        setEnergySavingRows(prev => prev.filter(r => r.id !== rowId));
+    };
+
+    const updateEnergySavingRow = (rowId: string, field: keyof Omit<EnergySavingRow, 'id'>, value: string | number) => {
+        setEnergySavingRows(prev => prev.map(r => {
+            if (r.id !== rowId) return r;
+            const numVal = typeof value === 'string' ? (value === '' ? 0 : parseFloat(value) || 0) : value;
+            if (field === 'description') return { ...r, description: String(value) };
+            return { ...r, [field]: numVal };
+        }));
     };
 
     const handleGenerateRecommendations = async () => {
@@ -948,6 +1045,20 @@ const PropertyView = ()=>{
                         }}
                     >
                         General Saving Recommendations
+                    </button>
+                    <button
+                        onClick={handleOpenEnergySavingModal}
+                        style={{
+                            padding: "10px 20px",
+                            backgroundColor: "#2e7d32",
+                            color: "white",
+                            border: "none",
+                            borderRadius: "4px",
+                            fontSize: "16px",
+                            cursor: "pointer",
+                        }}
+                    >
+                        Energy Saving Opportunities
                     </button>
                     <Link
                         to={`/properties/view/${id}/ebills`}
@@ -2527,6 +2638,206 @@ const PropertyView = ()=>{
                                 )}
                             </div>
                         </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Energy Saving Opportunities Modal */}
+            {showEnergySavingModal && (
+                <div
+                    style={{
+                        position: "fixed",
+                        top: 0,
+                        left: 0,
+                        right: 0,
+                        bottom: 0,
+                        backgroundColor: "rgba(0, 0, 0, 0.5)",
+                        display: "flex",
+                        justifyContent: "center",
+                        alignItems: "center",
+                        zIndex: 1000,
+                    }}
+                    onClick={handleCloseEnergySavingModal}
+                >
+                    <div
+                        style={{
+                            backgroundColor: "white",
+                            borderRadius: "8px",
+                            padding: "30px",
+                            maxWidth: "950px",
+                            width: "95%",
+                            maxHeight: "90vh",
+                            overflowY: "auto",
+                            position: "relative",
+                        }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "20px", borderBottom: "1px solid #ddd", paddingBottom: "15px" }}>
+                            <h2 style={{ margin: 0 }}>Energy Saving Opportunities</h2>
+                            <button
+                                onClick={handleCloseEnergySavingModal}
+                                style={{
+                                    background: "none",
+                                    border: "none",
+                                    fontSize: "24px",
+                                    cursor: "pointer",
+                                    color: "#666",
+                                }}
+                            >
+                                ×
+                            </button>
+                        </div>
+
+                        <div style={{ marginBottom: "12px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                            <button
+                                type="button"
+                                onClick={handleSaveEnergySavingOpportunities}
+                                disabled={savingEnergySaving}
+                                style={{
+                                    padding: "8px 16px",
+                                    backgroundColor: savingEnergySaving ? "#ccc" : "#007bff",
+                                    color: "white",
+                                    border: "none",
+                                    borderRadius: "4px",
+                                    cursor: savingEnergySaving ? "not-allowed" : "pointer",
+                                    fontSize: "14px",
+                                }}
+                            >
+                                {savingEnergySaving ? "Saving..." : "Save"}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={addEnergySavingRow}
+                                style={{
+                                    padding: "8px 16px",
+                                    backgroundColor: "#28a745",
+                                    color: "white",
+                                    border: "none",
+                                    borderRadius: "4px",
+                                    cursor: "pointer",
+                                    fontSize: "14px",
+                                }}
+                            >
+                                + Add Row
+                            </button>
+                        </div>
+
+                        {loadingEnergySaving ? (
+                            <p style={{ textAlign: "center", padding: "20px", color: "#666" }}>Loading...</p>
+                        ) : (
+                        <table
+                            style={{
+                                width: "100%",
+                                borderCollapse: "collapse",
+                                border: "1px solid #000",
+                            }}
+                        >
+                            <thead>
+                                <tr>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "12px", border: "1px solid #000", textAlign: "center", width: "50px" }}>No.</th>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "12px", border: "1px solid #000", textAlign: "left" }}>Energy saving opportunities</th>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "12px", border: "1px solid #000", textAlign: "right" }}>Implementation cost(NIS)</th>
+                                    <th colSpan={2} style={{ backgroundColor: "#a5d6a7", padding: "12px", border: "1px solid #000", textAlign: "center" }}>Saving</th>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "12px", border: "1px solid #000", textAlign: "right" }}>SPBP(year)</th>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "8px", border: "1px solid #000", width: "44px" }}></th>
+                                </tr>
+                                <tr>
+                                    <th style={{ backgroundColor: "#a5d6a7", border: "1px solid #000" }}></th>
+                                    <th style={{ backgroundColor: "#a5d6a7", border: "1px solid #000" }}></th>
+                                    <th style={{ backgroundColor: "#a5d6a7", border: "1px solid #000" }}></th>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "8px", border: "1px solid #000", textAlign: "right" }}>kWh/Year</th>
+                                    <th style={{ backgroundColor: "#a5d6a7", padding: "8px", border: "1px solid #000", textAlign: "right" }}>NIS/Year</th>
+                                    <th style={{ backgroundColor: "#a5d6a7", border: "1px solid #000" }}></th>
+                                    <th style={{ backgroundColor: "#a5d6a7", border: "1px solid #000" }}></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {energySavingRows.map((row, index) => {
+                                    const spbp = row.savingNisPerYear > 0
+                                        ? row.implementationCost / row.savingNisPerYear
+                                        : (row.implementationCost === 0 ? 0 : null);
+                                    return (
+                                        <tr key={row.id}>
+                                            <td style={{ padding: "8px", border: "1px solid #000", textAlign: "center" }}>{index + 1}</td>
+                                            <td style={{ padding: "8px", border: "1px solid #000" }}>
+                                                <input
+                                                    type="text"
+                                                    value={row.description}
+                                                    onChange={(e) => updateEnergySavingRow(row.id, "description", e.target.value)}
+                                                    placeholder="e.g. Replacement fluorescent lights with LED"
+                                                    style={{ width: "100%", border: "1px solid #ccc", padding: "6px 8px", borderRadius: "4px" }}
+                                                />
+                                            </td>
+                                            <td style={{ padding: "8px", border: "1px solid #000", textAlign: "right" }}>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    value={row.implementationCost || ""}
+                                                    onChange={(e) => updateEnergySavingRow(row.id, "implementationCost", e.target.value)}
+                                                    style={{ width: "100%", border: "1px solid #ccc", padding: "6px 8px", borderRadius: "4px", textAlign: "right" }}
+                                                />
+                                            </td>
+                                            <td style={{ padding: "8px", border: "1px solid #000", textAlign: "right" }}>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={1}
+                                                    value={row.savingKwhPerYear || ""}
+                                                    onChange={(e) => updateEnergySavingRow(row.id, "savingKwhPerYear", e.target.value)}
+                                                    style={{ width: "100%", border: "1px solid #ccc", padding: "6px 8px", borderRadius: "4px", textAlign: "right" }}
+                                                />
+                                            </td>
+                                            <td style={{ padding: "8px", border: "1px solid #000", textAlign: "right" }}>
+                                                <input
+                                                    type="number"
+                                                    min={0}
+                                                    step={0.01}
+                                                    value={row.savingNisPerYear || ""}
+                                                    onChange={(e) => updateEnergySavingRow(row.id, "savingNisPerYear", e.target.value)}
+                                                    style={{ width: "100%", border: "1px solid #ccc", padding: "6px 8px", borderRadius: "4px", textAlign: "right" }}
+                                                />
+                                            </td>
+                                            <td style={{ padding: "8px", border: "1px solid #000", textAlign: "right" }}>
+                                                {spbp !== null ? spbp.toFixed(2) : "—"}
+                                            </td>
+                                            <td style={{ padding: "4px", border: "1px solid #000", textAlign: "center" }}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => deleteEnergySavingRow(row.id)}
+                                                    title="Delete row"
+                                                    style={{
+                                                        background: "none",
+                                                        border: "none",
+                                                        cursor: "pointer",
+                                                        padding: "4px",
+                                                        color: "#c62828",
+                                                    }}
+                                                >
+                                                    <FaTrash />
+                                                </button>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                                <tr style={{ backgroundColor: "#c8e6c9", fontWeight: "bold" }}>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000" }}></td>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000" }}>Total</td>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000", textAlign: "right" }}>
+                                        {energySavingRows.reduce((s, r) => s + (r.implementationCost || 0), 0).toLocaleString()}
+                                    </td>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000", textAlign: "right" }}>
+                                        {energySavingRows.reduce((s, r) => s + (r.savingKwhPerYear || 0), 0).toLocaleString()}
+                                    </td>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000", textAlign: "right" }}>
+                                        {energySavingRows.reduce((s, r) => s + (r.savingNisPerYear || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                                    </td>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000" }}></td>
+                                    <td style={{ padding: "10px 12px", border: "1px solid #000" }}></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                        )}
                     </div>
                 </div>
             )}

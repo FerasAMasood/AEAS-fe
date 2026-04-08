@@ -55,6 +55,26 @@ type RenderDeviceCategoryParams = {
 // pdfmake is configured in src/utils/pdfmakeConfig.ts
 // Fonts are initialized there, including Roboto if available
 
+/** Default content for the PF Factor Correction subsection (rewritten for clarity, same meaning and data). */
+const DEFAULT_PF_FACTOR_CORRECTION_HTML = '<p>When the power factor (PF) falls below 92%, a significant portion of the consumed energy is reactive power. This leads to higher current draw for the same active power and results in a monthly penalty imposed by the electricity company. The site has an average PF of around 88%; in previous years it has dropped below this and can reach as low as 31% to 72%. Improving the power factor by installing a capacitor bank is therefore recommended. The capacitor bank compensates for the reactive power required by the electrical system and reduces reactive power demand. Two options are proposed: installing capacitors based on the average PF or on the minimum PF, as detailed in the following sections.</p>';
+
+/** Table: Electricity Consumption and Power Factor (from PF correction report). */
+const PF_POWER_FACTOR_TABLE_ROWS: Array<{ month: string; p: number; q: number; s: number; pf: number }> = [
+  { month: 'Jul - 2023', p: 29015, q: 12227, s: 31486.02474, pf: 0.921519952 },
+  { month: 'August', p: 25019, q: 9673, s: 26823.81945, pf: 0.932715792 },
+  { month: 'September', p: 24007, q: 9886, s: 25962.83969, pf: 0.924667728 },
+  { month: 'October', p: 13113, q: 5855, s: 14360.77275, pf: 0.913112423 },
+  { month: 'November', p: 8781, q: 5086, s: 10147.57887, pf: 0.865329564 },
+  { month: 'December', p: 11780, q: 6514, s: 13461.07707, pf: 0.875115708 },
+  { month: 'January', p: 9190, q: 4536, s: 10248.48262, pf: 0.896718113 },
+  { month: 'February', p: 13427, q: 7049, s: 15164.8518, pf: 0.885402652 },
+  { month: 'March', p: 7770, q: 3765, s: 8634.125607, pf: 0.899917415 },
+  { month: 'April', p: 9428, q: 4624, s: 10500.88377, pf: 0.897829193 },
+  { month: 'May', p: 10940, q: 8005, s: 13555.94427, pf: 0.807026038 },
+  { month: 'Jun - 2024', p: 28700, q: 21305, s: 35743.43331, pf: 0.802944691 },
+  { month: 'Total', p: 191170, q: 98525, s: 216089.834, pf: 0.885191606 },
+];
+
 export default function DocumentEditor() {
   const { showNotification } = useNotification();
   const { report_id } = useParams<{ report_id?: string }>();
@@ -71,6 +91,8 @@ export default function DocumentEditor() {
   const [tariffs, setTariffs] = useState<any[]>([]);
   const [bills, setBills] = useState<any[]>([]);
   const [billsAnalysis, setBillsAnalysis] = useState<string | null>(null);
+  const [hvacAnalysis, setHvacAnalysis] = useState<string | null>(null);
+  const [hvacAnalysisGenerating, setHvacAnalysisGenerating] = useState(false);
   const [electricityBalance, setElectricityBalance] = useState<Array<{ load_type: string; total_consumption_kwh: number; percentage: number }>>([]);
   const [electricityBalanceAnalysis, setElectricityBalanceAnalysis] = useState<string | null>(null);
   const [energyBalanceAnalysis, setEnergyBalanceAnalysis] = useState<string | null>(null);
@@ -82,6 +104,12 @@ export default function DocumentEditor() {
     percentage: number;
   }>>([]);
   const [generalRecommendations, setGeneralRecommendations] = useState<Array<{ text: string; order: number }>>([]);
+  const [energySavingOpportunities, setEnergySavingOpportunities] = useState<Array<{
+    description: string;
+    implementation_cost: number;
+    saving_kwh_per_year: number;
+    saving_nis_per_year: number;
+  }>>([]);
   const [deviceCategories, setDeviceCategories] = useState<Array<{ id: number; name: string; slug: string }>>([]);
   const [propertyDevices, setPropertyDevices] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -111,7 +139,7 @@ export default function DocumentEditor() {
   const energyBalanceChartRef = useRef<HTMLDivElement | null>(null);
   const deviceCategoryChartRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
   const deviceCategorySankeyRefs = useRef<Map<number, HTMLDivElement | null>>(new Map());
-  const coolingRoomEquationsRef = useRef<HTMLDivElement | null>(null);
+  const hvacEquationsRef = useRef<HTMLDivElement | null>(null);
   const drawerContentRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const [categoryAnalysisModal, setCategoryAnalysisModal] = useState<{
@@ -305,6 +333,21 @@ export default function DocumentEditor() {
         console.warn('Could not load introduction data:', e);
       }
 
+      // Load energy saving opportunities for the report's property (summary section table)
+      if (reportData?.property_id) {
+        try {
+          const oppResponse = await api.get(`/properties/${reportData.property_id}/energy-saving-opportunities`);
+          if (oppResponse.data?.opportunities && Array.isArray(oppResponse.data.opportunities)) {
+            setEnergySavingOpportunities(oppResponse.data.opportunities);
+          } else {
+            setEnergySavingOpportunities([]);
+          }
+        } catch (e) {
+          console.warn('Could not load energy saving opportunities:', e);
+          setEnergySavingOpportunities([]);
+        }
+      }
+
       // Load abbreviations separately if not included in report response
       if (!abbreviationsLoaded) {
         try {
@@ -421,6 +464,19 @@ export default function DocumentEditor() {
             // Analysis might not exist, that's okay
             console.warn('Could not load bills analysis:', e);
             setBillsAnalysis(null);
+          }
+
+          // Load HVAC analysis (for HVAC section paragraph)
+          try {
+            const hvacResponse = await api.get(`/hvac-analysis/${reportData.property_id}`);
+            if (hvacResponse.data && hvacResponse.data.analysis) {
+              setHvacAnalysis(hvacResponse.data.analysis);
+            } else {
+              setHvacAnalysis(null);
+            }
+          } catch (e) {
+            console.warn('Could not load HVAC analysis:', e);
+            setHvacAnalysis(null);
           }
 
           // Load electricity balance
@@ -866,6 +922,22 @@ export default function DocumentEditor() {
     []
   );
 
+  const getHvacDetailsFromStorage = useCallback(
+    (categoryId: number) => {
+      try {
+        if (!report?.property_id) return null;
+        const key = `hvac_details_${report.property_id}_${categoryId}`;
+        const raw = localStorage.getItem(key);
+        if (!raw) return null;
+        return JSON.parse(raw) as { totalConditionedSpaceM2?: string; notes?: string };
+      } catch (e) {
+        console.warn('Failed to read HVAC details from storage:', e);
+        return null;
+      }
+    },
+    [report?.property_id]
+  );
+
   const renderDeviceCategoryTable = useCallback(
     ({
       categoryId,
@@ -876,11 +948,35 @@ export default function DocumentEditor() {
     }: RenderDeviceCategoryParams) => {
       const tableData = deviceCategoryTables[categoryId];
       
-      // Check if this is a cooling room category (case-insensitive)
-      const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling');
-      
-      // For cooling room, only show the paragraph and equations, skip tables and charts
-      if (isCoolingRoom) {
+      // Check if this is an HVAC or cooling room category (show only intro/outro, no tables or charts)
+      const isHvac = categoryName && (
+        categoryName.toLowerCase().includes('hvac') ||
+        categoryName.toLowerCase().includes('havac')
+      );
+      const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling room');
+
+      // For HVAC or cooling room system, show the paragraph only (no tables, no charts)
+      if (isHvac || isCoolingRoom) {
+        const handleGenerateHvacAnalysis = async () => {
+          if (!report?.property_id) return;
+          setHvacAnalysisGenerating(true);
+          try {
+            const r = await api.post('/hvac-analysis/analyze', { property_id: report.property_id });
+            const analysis = r.data?.analysis;
+            if (analysis) {
+              await api.post('/hvac-analysis/store', { property_id: report.property_id, analysis });
+              setHvacAnalysis(analysis);
+              showNotification('HVAC paragraph generated and saved.', 'success');
+            } else {
+              showNotification('Failed to generate HVAC analysis.', 'error');
+            }
+          } catch (e: any) {
+            showNotification(e?.response?.data?.error || 'Failed to generate HVAC analysis', 'error');
+          } finally {
+            setHvacAnalysisGenerating(false);
+          }
+        };
+
         return (
           <>
             {showAnalysisText && subsection?.analysis_intro && (
@@ -896,7 +992,42 @@ export default function DocumentEditor() {
                 {subsection.analysis_intro}
               </div>
             )}
-            <EUIECIEquations ref={coolingRoomEquationsRef} />
+            {/* AI-generated HVAC paragraph (HVAC section only) */}
+            {isHvac && (
+              <div
+                style={{
+                  marginBottom: '16px',
+                  fontSize: '14px',
+                  lineHeight: '1.6',
+                  color: '#333333',
+                }}
+              >
+                {hvacAnalysis ? (
+                  <div style={{ whiteSpace: 'pre-line' }}>{hvacAnalysis}</div>
+                ) : (
+                  <div style={{ color: '#666', fontStyle: 'italic', marginBottom: '8px' }}>
+                    No HVAC paragraph yet. Generate one using the button below.
+                  </div>
+                )}
+                <button
+                  type="button"
+                  onClick={handleGenerateHvacAnalysis}
+                  disabled={hvacAnalysisGenerating}
+                  style={{
+                    marginTop: '8px',
+                    padding: '8px 16px',
+                    backgroundColor: hvacAnalysisGenerating ? '#ccc' : '#228B22',
+                    color: 'white',
+                    border: 'none',
+                    borderRadius: '4px',
+                    cursor: hvacAnalysisGenerating ? 'not-allowed' : 'pointer',
+                    fontSize: '14px',
+                  }}
+                >
+                  {hvacAnalysisGenerating ? 'Generating…' : (hvacAnalysis ? 'Regenerate with AI' : 'Generate with AI')}
+                </button>
+              </div>
+            )}
             {showAnalysisText && subsection?.analysis_outro && (
               <div
                 style={{
@@ -908,6 +1039,31 @@ export default function DocumentEditor() {
                 }}
               >
                 {subsection.analysis_outro}
+              </div>
+            )}
+            {/* Power and Energy equations at end of cooling room section */}
+            {isCoolingRoom && (
+              <div
+                style={{
+                  marginTop: '24px',
+                  fontSize: '14px',
+                  lineHeight: '1.8',
+                  color: '#333333',
+                  fontFamily: 'inherit',
+                }}
+              >
+                <div style={{ marginBottom: '16px' }}>
+                  <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Power (p) calculation:</div>
+                  <div>p = V × I × PF</div>
+                  <div>= 8.5 × 0.38 × 0.8</div>
+                  <div>= 2.58 kW</div>
+                </div>
+                <div>
+                  <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Energy (E) calculation:</div>
+                  <div>E = P × Operating Hour</div>
+                  <div>= 2.58 × 5475</div>
+                  <div>= 14,147 kWh</div>
+                </div>
               </div>
             )}
           </>
@@ -1059,7 +1215,7 @@ export default function DocumentEditor() {
                 {(() => {
                   const isElectricalAppliances = categoryName && 
                     categoryName.toLowerCase().includes('electrical appliances');
-                  
+                  // Cooling room: no chart (section already shows only intro/outro, no table)
                   if (isElectricalAppliances) {
                     // Render Sankey chart for electrical appliances
                     const formatPercentage = (value: number) => {
@@ -1193,7 +1349,7 @@ export default function DocumentEditor() {
         </>
       );
     },
-    [deviceCategoryTables, formatNumber]
+    [deviceCategoryTables, formatNumber, getHvacDetailsFromStorage, hvacAnalysis, hvacAnalysisGenerating, report, showNotification]
   );
 
   const categoryAnalysisHasChanges = useMemo(
@@ -1394,6 +1550,53 @@ export default function DocumentEditor() {
     layout: 'lightHorizontalLines',
     margin: [0, 0, 0, 12]
   });
+
+  const buildEnergySavingOpportunitiesTable = (): ContentTable => {
+    const totalCost = energySavingOpportunities.reduce((s, r) => s + (Number(r.implementation_cost) || 0), 0);
+    const totalKwh = energySavingOpportunities.reduce((s, r) => s + (Number(r.saving_kwh_per_year) || 0), 0);
+    const totalNis = energySavingOpportunities.reduce((s, r) => s + (Number(r.saving_nis_per_year) || 0), 0);
+    const dataRows = energySavingOpportunities.map((row, index) => {
+      const spbp = row.saving_nis_per_year > 0
+        ? (row.implementation_cost / row.saving_nis_per_year)
+        : (row.implementation_cost === 0 ? 0 : null);
+      return [
+        { text: String(index + 1), style: 'tableCell', alignment: 'center' as const },
+        { text: row.description || '', style: 'tableCell' },
+        { text: String(Number(row.implementation_cost).toLocaleString()), style: 'tableCell', alignment: 'right' as const },
+        { text: String(Number(row.saving_kwh_per_year).toLocaleString()), style: 'tableCell', alignment: 'right' as const },
+        { text: String(Number(row.saving_nis_per_year).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })), style: 'tableCell', alignment: 'right' as const },
+        { text: spbp !== null ? String(spbp.toFixed(2)) : '—', style: 'tableCell', alignment: 'right' as const }
+      ];
+    });
+    const totalRow = [
+      { text: '', style: 'tableCell' },
+      { text: 'Total', style: 'tableCell', bold: true },
+      { text: String(totalCost.toLocaleString()), style: 'tableCell', alignment: 'right' as const, bold: true },
+      { text: String(totalKwh.toLocaleString()), style: 'tableCell', alignment: 'right' as const, bold: true },
+      { text: String(totalNis.toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })), style: 'tableCell', alignment: 'right' as const, bold: true },
+      { text: '', style: 'tableCell' }
+    ];
+    return {
+      table: {
+        headerRows: 1,
+        widths: [24, '*', 'auto', 'auto', 'auto', 'auto'],
+        body: [
+          [
+            { text: 'No.', style: 'tableHeader', alignment: 'center' as const },
+            { text: 'Energy saving opportunities', style: 'tableHeader' },
+            { text: 'Implementation cost(NIS)', style: 'tableHeader', alignment: 'right' as const },
+            { text: 'kWh/Year', style: 'tableHeader', alignment: 'right' as const },
+            { text: 'NIS/Year', style: 'tableHeader', alignment: 'right' as const },
+            { text: 'SPBP(year)', style: 'tableHeader', alignment: 'right' as const }
+          ],
+          ...dataRows,
+          totalRow
+        ]
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 12, 0, 12]
+    } as unknown as ContentTable;
+  };
 
   const buildBillsTable = (): ContentTable => {
     // Calculate totals
@@ -1760,13 +1963,13 @@ export default function DocumentEditor() {
         }
       });
 
-      // Capture cooling room equations
+      // Capture EUI/ECI equations (rendered in Understanding Electricity Bills section)
       // Wait for KaTeX to finish rendering before capturing
-      let coolingRoomEquationsDataUrl: string | null = null;
-      if (coolingRoomEquationsRef.current) {
+      let hvacEquationsDataUrl: string | null = null;
+      if (hvacEquationsRef.current) {
         try {
-          const element = coolingRoomEquationsRef.current;
-          console.log('Capturing cooling room equations, element:', element);
+          const element = hvacEquationsRef.current;
+          console.log('Capturing EUI/ECI equations, element:', element);
           
           // Wait for KaTeX to finish rendering (KaTeX renders asynchronously)
           await new Promise(resolve => setTimeout(resolve, 1000));
@@ -1786,13 +1989,13 @@ export default function DocumentEditor() {
             logging: false,
             allowTaint: false
           });
-          coolingRoomEquationsDataUrl = canvas.toDataURL('image/png');
-          console.log('Cooling room equations captured successfully, data URL length:', coolingRoomEquationsDataUrl.length);
+          hvacEquationsDataUrl = canvas.toDataURL('image/png');
+          console.log('EUI/ECI equations captured successfully, data URL length:', hvacEquationsDataUrl.length);
         } catch (equationsError) {
-          console.warn('Failed to capture cooling room equations for PDF:', equationsError);
+          console.warn('Failed to capture EUI/ECI equations for PDF:', equationsError);
         }
       } else {
-        console.warn('coolingRoomEquationsRef.current is null - equations component may not be rendered');
+        console.warn('hvacEquationsRef.current is null - EUI/ECI equations may not be rendered (e.g. bills subsection not in view)');
       }
 
       // Capture device category Sankey charts
@@ -2188,6 +2391,15 @@ export default function DocumentEditor() {
 
               if (subsection.slug === 'summary' && summary) {
                 pushHtmlContent(content, summary.content_html || summary.content);
+                if (energySavingOpportunities.length > 0) {
+                  content.push({
+                    text: 'Energy saving opportunities',
+                    style: 'subsectionHeader',
+                    margin: [0, 16, 0, 6],
+                    fontSize: 14
+                  });
+                  content.push(buildEnergySavingOpportunitiesTable());
+                }
               } else if (subsection.slug === 'introduction' && introduction) {
                 pushHtmlContent(content, introduction.content_html || introduction.content);
               } else if (subsection.slug === 'abbreviations' && abbreviations.length > 0) {
@@ -2303,10 +2515,48 @@ export default function DocumentEditor() {
                     margin: [0, 0, 0, 12]
                   });
                   
-                  // Add bills analysis if available
+                  // Add bills analysis if available (final text)
                   if (billsAnalysis) {
                     content.push({
                       text: billsAnalysis,
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+                  }
+                  // Add EUI and ECI equations after final text (moved from HVAC)
+                  if (hvacEquationsDataUrl) {
+                    content.push({
+                      image: hvacEquationsDataUrl,
+                      width: 500,
+                      alignment: 'center',
+                      margin: [0, 12, 0, 12]
+                    });
+                  } else {
+                    content.push({
+                      text: [
+                        { text: 'EUI = ', style: 'bodyText' },
+                        { text: '(Total Energy Consumed in MJ) / (Total Conditioned Space in m²)', style: 'bodyText', italics: true }
+                      ],
+                      margin: [0, 12, 0, 6],
+                      alignment: 'left'
+                    });
+                    content.push({
+                      text: '688,212 / 2216.4 = 310.5 MJ/m²',
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 12],
+                      alignment: 'left'
+                    });
+                    content.push({
+                      text: [
+                        { text: 'ECI = ', style: 'bodyText' },
+                        { text: '(Total Energy Consumed in NIS) / (Total Conditioned Space in m²)', style: 'bodyText', italics: true }
+                      ],
+                      margin: [0, 12, 0, 6],
+                      alignment: 'left'
+                    });
+                    content.push({
+                      text: '133945.6 / 2216.4 = 60.43 NIS/m²',
                       style: 'bodyText',
                       margin: [0, 0, 0, 12],
                       alignment: 'left'
@@ -2570,6 +2820,80 @@ export default function DocumentEditor() {
                     color: '#666666'
                   });
                 }
+              } else if (subsection.slug === 'pf_factor_correction') {
+                // PF Factor Correction subsection
+                const pfHtml = subsection.content_html || DEFAULT_PF_FACTOR_CORRECTION_HTML;
+                pushHtmlContent(content, pfHtml);
+                // Electricity Consumption and Power Factor table
+                const pfTableBody: ContentTable['table']['body'] = [
+                  [
+                    { text: 'Month', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff' },
+                    { text: 'P (kWh)', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const },
+                    { text: 'Q (kVAR)', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const },
+                    { text: 'S (kVA)', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const },
+                    { text: 'PF', style: 'tableHeader', fillColor: '#228B22', color: '#ffffff', alignment: 'right' as const }
+                  ],
+                  ...PF_POWER_FACTOR_TABLE_ROWS.map((row, idx) => {
+                    const isTotal = row.month === 'Total';
+                    return [
+                      { text: row.month, fillColor: isTotal ? '#f0f0f0' : 'white', bold: isTotal },
+                      { text: row.p.toLocaleString(), fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal },
+                      { text: row.q.toLocaleString(), fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal },
+                      { text: row.s.toFixed(2), fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal },
+                      { text: row.pf.toFixed(6), fillColor: isTotal ? '#f0f0f0' : 'white', alignment: 'right' as const, bold: isTotal }
+                    ];
+                  })
+                ];
+                content.push({
+                  table: {
+                    headerRows: 1,
+                    widths: ['*', 'auto', 'auto', 'auto', 'auto'],
+                    body: pfTableBody
+                  },
+                  layout: {
+                    hLineWidth: (i: number) => (i === 0 || i === pfTableBody.length) ? 1 : 0.5,
+                    vLineWidth: () => 1,
+                    hLineColor: () => '#000000',
+                    vLineColor: () => '#000000',
+                    paddingLeft: () => 8,
+                    paddingRight: () => 8,
+                    paddingTop: () => 8,
+                    paddingBottom: () => 8
+                  },
+                  margin: [0, 12, 0, 12]
+                });
+                // KVAR needed at Avg PF=0.88
+                content.push({
+                  text: 'At Avg PF=0.88 the KVAR needed will be:-',
+                  fontSize: 11,
+                  margin: [0, 12, 0, 4]
+                });
+                content.push({
+                  text: 'KVAR needed = Real Power × Table Factor',
+                  fontSize: 11,
+                  margin: [0, 0, 0, 4]
+                });
+                content.push({
+                  text: '= 191,170 × 0.114 = 21,793 KVAR',
+                  fontSize: 11,
+                  margin: [0, 0, 0, 12]
+                });
+                // KVAR needed at min PF=0.72
+                content.push({
+                  text: 'At min. PF=0.72 the KVAR needed will be:-',
+                  fontSize: 11,
+                  margin: [0, 0, 0, 4]
+                });
+                content.push({
+                  text: 'KVAR needed = Real Power × Table Factor',
+                  fontSize: 11,
+                  margin: [0, 0, 0, 4]
+                });
+                content.push({
+                  text: '= 191,170 × 0.538 = 102,849 KVAR',
+                  fontSize: 11,
+                  margin: [0, 0, 0, 12]
+                });
               } else if (subsection.slug && subsection.slug.startsWith('device_category_')) {
                 // Handle device category subsections
                 const categoryId = parseInt(subsection.slug.replace('device_category_', ''), 10);
@@ -2577,11 +2901,15 @@ export default function DocumentEditor() {
                 const categoryName = category?.name || 'Lighting';
                 const tableData = deviceCategoryTables[categoryId];
                 
-                // Check if this is a cooling room category (case-insensitive)
-                const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling');
+                // Check if this is an HVAC or cooling room category (only intro/outro, no tables)
+                const isHvac = categoryName && (
+                  categoryName.toLowerCase().includes('hvac') ||
+                  categoryName.toLowerCase().includes('havac')
+                );
+                const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling room');
 
-                // For cooling room, only show the paragraph and equations, skip tables and charts
-                if (isCoolingRoom) {
+                // For HVAC or cooling room system, only show the paragraph (no tables)
+                if (isHvac || isCoolingRoom) {
                   // Add analysis intro if available
                   if (subsection.analysis_intro) {
                     content.push({
@@ -2591,52 +2919,15 @@ export default function DocumentEditor() {
                       alignment: 'left'
                     });
                   }
-
-                  // Add EUI and ECI equations as rendered image (LaTeX/KaTeX)
-                  if (coolingRoomEquationsDataUrl) {
+                  // Add AI-generated HVAC paragraph (HVAC section only)
+                  if (isHvac && hvacAnalysis) {
                     content.push({
-                      image: coolingRoomEquationsDataUrl,
-                      width: 500,
-                      alignment: 'center',
-                      margin: [0, 12, 0, 12]
-                    });
-                  } else {
-                    // Debug: log if image capture failed
-                    console.warn('Cooling room equations image not captured, using fallback text');
-                    // Fallback to text if image capture failed
-                    content.push({
-                      text: [
-                        { text: 'EUI = ', style: 'bodyText' },
-                        { text: '(Total Energy Consumed in MJ) / (Total Conditioned Space in m²)', style: 'bodyText', italics: true }
-                      ],
-                      style: 'bodyText',
-                      margin: [0, 12, 0, 6],
-                      alignment: 'left'
-                    });
-                    content.push({
-                      text: '688,212 / 2216.4 = 310.5 MJ/m²',
-                      style: 'bodyText',
-                      margin: [0, 0, 0, 12],
-                      alignment: 'left'
-                    });
-
-                    content.push({
-                      text: [
-                        { text: 'ECI = ', style: 'bodyText' },
-                        { text: '(Total Energy Consumed in NIS) / (Total Conditioned Space in m²)', style: 'bodyText', italics: true }
-                      ],
-                      style: 'bodyText',
-                      margin: [0, 12, 0, 6],
-                      alignment: 'left'
-                    });
-                    content.push({
-                      text: '133945.6 / 2216.4 = 60.43 NIS/m²',
+                      text: hvacAnalysis,
                       style: 'bodyText',
                       margin: [0, 0, 0, 12],
                       alignment: 'left'
                     });
                   }
-
                   // Add analysis outro if available
                   if (subsection.analysis_outro) {
                     content.push({
@@ -2645,6 +2936,29 @@ export default function DocumentEditor() {
                       margin: [0, 12, 0, 12],
                       alignment: 'left'
                     });
+                  }
+                  // Power and Energy equations at end of cooling room section
+                  if (isCoolingRoom) {
+                    content.push({
+                      text: 'Power (p) calculation:',
+                      style: 'bodyText',
+                      margin: [0, 16, 0, 4],
+                      alignment: 'left',
+                      bold: true
+                    });
+                    content.push({ text: 'p = V × I × PF', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
+                    content.push({ text: '= 8.5 × 0.38 × 0.8', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
+                    content.push({ text: '= 2.58 kW', style: 'bodyText', margin: [0, 0, 0, 12], alignment: 'left' });
+                    content.push({
+                      text: 'Energy (E) calculation:',
+                      style: 'bodyText',
+                      margin: [0, 0, 0, 4],
+                      alignment: 'left',
+                      bold: true
+                    });
+                    content.push({ text: 'E = P × Operating Hour', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
+                    content.push({ text: '= 2.58 × 5475', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
+                    content.push({ text: '= 14,147 kWh', style: 'bodyText', margin: [0, 0, 0, 12], alignment: 'left' });
                   }
                 } else if (tableData && tableData.rows.length > 0) {
                   // Add analysis intro if available
@@ -3259,7 +3573,7 @@ export default function DocumentEditor() {
     
     const selectedDeviceCategory = deviceCategories.find((category) => category.slug === selectedType);
     const isCategoryRecommendations = selectedType.startsWith('category_recommendations_');
-    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance', 'energy_balance', 'general_recommendations'].includes(selectedType) || !!selectedDeviceCategory || isCategoryRecommendations;
+    const isFixedType = ['summary', 'introduction', 'abbreviations', 'tariffs', 'bills', 'electricity_balance', 'energy_balance', 'general_recommendations', 'pf_factor_correction'].includes(selectedType) || !!selectedDeviceCategory || isCategoryRecommendations;
     
     if (isFixedType) {
       // Add fixed subsection directly
@@ -3274,7 +3588,8 @@ export default function DocumentEditor() {
           'bills': 'Understanding Energy Bills',
           'electricity_balance': 'Electricity Balance',
           'energy_balance': 'Energy Balance',
-          'general_recommendations': 'General Recommendations'
+          'general_recommendations': 'General Recommendations',
+          'pf_factor_correction': 'PF Factor Correction'
         };
         let subsectionTitle = fixedTitles[selectedType];
         let subsectionSlug = selectedType;
@@ -3302,7 +3617,7 @@ export default function DocumentEditor() {
           title: subsectionTitle,
           subsection_type: 'text',
           slug: subsectionSlug,
-          content_html: '',
+          content_html: subsectionSlug === 'pf_factor_correction' ? DEFAULT_PF_FACTOR_CORRECTION_HTML : '',
           is_published: true,
         });
         await load();
@@ -3593,6 +3908,7 @@ export default function DocumentEditor() {
     { value: 'electricity_balance', label: 'Electricity Balance (Fixed)', category: 'fixed' },
     { value: 'energy_balance', label: 'Energy Balance (Fixed)', category: 'fixed' },
     { value: 'general_recommendations', label: 'General Recommendations (Fixed)', category: 'fixed' },
+    { value: 'pf_factor_correction', label: 'PF Factor Correction (Fixed)', category: 'fixed' },
   ], []);
 
   const deviceCategoryOptions = useMemo(() => 
@@ -4979,7 +5295,57 @@ export default function DocumentEditor() {
                           {viewerSubsectionNumber !== null ? `${viewerSubsectionNumber}. ` : ''}{subsection.title || `Subsection #${subsection.id}`}
                         </h2>
                         {subsection.slug === 'summary' && summary ? (
-                          <div dangerouslySetInnerHTML={{ __html: summary.content || summary.content_html || '' }} />
+                          <>
+                            <div dangerouslySetInnerHTML={{ __html: summary.content || summary.content_html || '' }} />
+                            {energySavingOpportunities.length > 0 && (
+                              <div style={{ marginTop: '24px' }}>
+                                <div style={{ marginBottom: '12px', fontSize: '16px', fontWeight: 'bold' }}>Energy saving opportunities</div>
+                                <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000', color: '#000000' }}>
+                                  <thead>
+                                    <tr>
+                                      <th style={{ backgroundColor: '#a5d6a7', padding: '12px', border: '1px solid #000', textAlign: 'center', width: '40px' }}>No.</th>
+                                      <th style={{ backgroundColor: '#a5d6a7', padding: '12px', border: '1px solid #000', textAlign: 'left' }}>Energy saving opportunities</th>
+                                      <th style={{ backgroundColor: '#a5d6a7', padding: '12px', border: '1px solid #000', textAlign: 'right' }}>Implementation cost(NIS)</th>
+                                      <th style={{ backgroundColor: '#a5d6a7', padding: '8px', border: '1px solid #000', textAlign: 'right' }}>kWh/Year</th>
+                                      <th style={{ backgroundColor: '#a5d6a7', padding: '8px', border: '1px solid #000', textAlign: 'right' }}>NIS/Year</th>
+                                      <th style={{ backgroundColor: '#a5d6a7', padding: '12px', border: '1px solid #000', textAlign: 'right' }}>SPBP(year)</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody>
+                                    {energySavingOpportunities.map((row, index) => {
+                                      const spbp = row.saving_nis_per_year > 0
+                                        ? row.implementation_cost / row.saving_nis_per_year
+                                        : (row.implementation_cost === 0 ? 0 : null);
+                                      return (
+                                        <tr key={index}>
+                                          <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'center' }}>{index + 1}</td>
+                                          <td style={{ padding: '10px 12px', border: '1px solid #000' }}>{row.description}</td>
+                                          <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>{Number(row.implementation_cost).toLocaleString()}</td>
+                                          <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>{Number(row.saving_kwh_per_year).toLocaleString()}</td>
+                                          <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>{Number(row.saving_nis_per_year).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}</td>
+                                          <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>{spbp !== null ? spbp.toFixed(2) : '—'}</td>
+                                        </tr>
+                                      );
+                                    })}
+                                    <tr style={{ backgroundColor: '#c8e6c9', fontWeight: 'bold' }}>
+                                      <td style={{ padding: '10px 12px', border: '1px solid #000' }} />
+                                      <td style={{ padding: '10px 12px', border: '1px solid #000' }}>Total</td>
+                                      <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>
+                                        {energySavingOpportunities.reduce((s, r) => s + (Number(r.implementation_cost) || 0), 0).toLocaleString()}
+                                      </td>
+                                      <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>
+                                        {energySavingOpportunities.reduce((s, r) => s + (Number(r.saving_kwh_per_year) || 0), 0).toLocaleString()}
+                                      </td>
+                                      <td style={{ padding: '10px 12px', border: '1px solid #000', textAlign: 'right' }}>
+                                        {energySavingOpportunities.reduce((s, r) => s + (Number(r.saving_nis_per_year) || 0), 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 })}
+                                      </td>
+                                      <td style={{ padding: '10px 12px', border: '1px solid #000' }} />
+                                    </tr>
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </>
                         ) : subsection.slug === 'introduction' && introduction ? (
                           <div dangerouslySetInnerHTML={{ __html: introduction.content || introduction.content_html || '' }} />
                         ) : subsection.slug === 'abbreviations' && abbreviations.length > 0 ? (
@@ -5274,12 +5640,20 @@ export default function DocumentEditor() {
                                   return `Figure ${figureNum}: ${caption}`;
                                 })()}
                               </div>
-                              {/* Bills Analysis */}
+                              {/* Bills Analysis (final text) */}
                               {billsAnalysis && (
                                 <div style={{ marginTop: '16px', marginBottom: '0px', fontSize: '14px', lineHeight: '1.6', textAlign: 'left', padding: '0 20px' }}>
                                   {billsAnalysis}
                                 </div>
                               )}
+                              {/* EUI and ECI equations (after final text) */}
+                              <EUIECIEquations
+                                ref={hvacEquationsRef}
+                                totalConditionedSpaceM2={(() => {
+                                  const firstHvac = deviceCategories.find(c => c.name && (c.name.toLowerCase().includes('hvac') || c.name.toLowerCase().includes('havac')));
+                                  return firstHvac ? getHvacDetailsFromStorage(firstHvac.id)?.totalConditionedSpaceM2 : undefined;
+                                })()}
+                              />
                             </div>
                           </>
                         ) : subsection.slug === 'electricity_balance' && electricityBalance.length > 0 ? (
@@ -5705,6 +6079,45 @@ export default function DocumentEditor() {
                               No general recommendations available. Please add recommendations in the property view.
                             </div>
                           )
+                        ) : subsection.slug === 'pf_factor_correction' ? (
+                          <div style={{ padding: '0 20px', marginBottom: '20px' }}>
+                            <div
+                              style={{ fontSize: '14px', lineHeight: '1.8', textAlign: 'left', color: '#000000' }}
+                              dangerouslySetInnerHTML={{ __html: subsection.content_html || DEFAULT_PF_FACTOR_CORRECTION_HTML }}
+                            />
+                            <div style={{ overflowX: 'auto', marginTop: '20px', marginBottom: '20px' }}>
+                              <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000', minWidth: '600px' }}>
+                                <thead>
+                                  <tr>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Month</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>P (kWh)</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Q (kVAR)</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>S (kVA)</th>
+                                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>PF</th>
+                                  </tr>
+                                </thead>
+                                <tbody>
+                                  {PF_POWER_FACTOR_TABLE_ROWS.map((row, idx) => (
+                                    <tr key={idx} style={{ backgroundColor: row.month === 'Total' ? '#f0f0f0' : undefined }}>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: row.month === 'Total' ? 'bold' : undefined }}>{row.month}</td>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: row.month === 'Total' ? 'bold' : undefined }}>{row.p.toLocaleString()}</td>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: row.month === 'Total' ? 'bold' : undefined }}>{row.q.toLocaleString()}</td>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: row.month === 'Total' ? 'bold' : undefined }}>{row.s.toFixed(2)}</td>
+                                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right', fontWeight: row.month === 'Total' ? 'bold' : undefined }}>{row.pf.toFixed(6)}</td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                            <div style={{ fontSize: '14px', lineHeight: '1.8', marginBottom: '12px' }}>
+                              <div style={{ marginBottom: '8px' }}>At Avg PF=0.88 the KVAR needed will be:-</div>
+                              <div style={{ marginBottom: '4px' }}>KVAR needed = Real Power × Table Factor</div>
+                              <div style={{ marginBottom: '16px' }}>= 191,170 × 0.114 = 21,793 KVAR</div>
+                              <div style={{ marginBottom: '8px' }}>At min. PF=0.72 the KVAR needed will be:-</div>
+                              <div style={{ marginBottom: '4px' }}>KVAR needed = Real Power × Table Factor</div>
+                              <div>= 191,170 × 0.538 = 102,849 KVAR</div>
+                            </div>
+                          </div>
                         ) : subsection.subsection_type === 'images' ? (
                           (() => {
                             console.log('Rendering images subsection:', subsection.id, 'Type:', subsection.subsection_type, 'Images field:', subsection.images, 'Full subsection:', subsection);

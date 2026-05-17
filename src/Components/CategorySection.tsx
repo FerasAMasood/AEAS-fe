@@ -3,24 +3,30 @@ import { useEffect, useState } from "react";
 import AddItems from "./AddItems";
 import { categories } from "../constants";
 
-const CategorySection = (props: { category: string, onCategoryDetailsUpdated: (details:{
-    [key: string]: { [key: string]: string };
-  }, category:string)=>void}) => {
-  const { category, onCategoryDetailsUpdated } = props;
+const CategorySection = (props: {
+  categoryKey: string;
+  categoryLabel: string;
+  onCategoryDetailsUpdated: (
+    details: { [key: string]: { [key: string]: string } },
+    categoryKey: string
+  ) => void;
+}) => {
+  const { categoryKey, categoryLabel, onCategoryDetailsUpdated } = props;
   const [items, setItems] = useState<Array<string>>([]);
   const [itemsDetails, setItemsDetails] = useState<{
     [key: string]: { [key: string]: string };
   }>({});
-  useEffect(()=>{
-    onCategoryDetailsUpdated(itemsDetails, category);
-  },[itemsDetails, category, onCategoryDetailsUpdated])
+  useEffect(() => {
+    onCategoryDetailsUpdated(itemsDetails, categoryKey);
+  }, [itemsDetails, categoryKey, onCategoryDetailsUpdated]);
 
   return (
     <div className="category-section">
       {/* <h4>{categoriesNames[category]} {category}</h4> */}
       <AddItems
-        category={category}
-        itemList={categories[category] || []}
+        category={categoryKey}
+        categoryLabel={categoryLabel}
+        itemList={categories[categoryKey] || []}
         onItemIadded={(item, details) => {
           setItems([...items, item]);
           setItemsDetails({ ...itemsDetails, [`${items.length}`]: details });

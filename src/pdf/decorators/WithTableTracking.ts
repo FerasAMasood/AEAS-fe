@@ -43,7 +43,14 @@ export class WithTableTracking extends BaseDecorator {
     if (slug === 'electricity_balance' && ctx.electricityBalance.length > 0) return true;
     if (slug && slug.startsWith('device_category_')) {
       const categoryId = parseInt(slug.replace('device_category_', ''), 10);
-      return ctx.deviceCategoryTables[categoryId]?.rows.length > 0;
+      const rows = ctx.deviceCategoryTables[categoryId]?.rows.length;
+      if (!rows) return false;
+      const category = ctx.deviceCategories.find((cat) => cat.id === categoryId);
+      const categoryName = category?.name || '';
+      if (categoryName.toLowerCase().includes('cooling room')) {
+        return false;
+      }
+      return true;
     }
     
     return false;

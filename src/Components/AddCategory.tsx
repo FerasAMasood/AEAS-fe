@@ -5,13 +5,13 @@ const AddCategory = ({
   categorySelected,
 }: {
   categoriesKeys: Array<{ key: string; label: string }>;
-  categorySelected: (cat: string) => void;
+  categorySelected: (cat: { key: string; label: string }) => void;
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>();
 
-  const handleCategorySelection = (key: string) => {
+  const handleCategorySelection = (key: string, label: string) => {
     setSelectedCategory(key);
-    categorySelected(key);
+    categorySelected({ key, label });
   };
 
   return (
@@ -41,7 +41,7 @@ const AddCategory = ({
               padding: "25px 25px",
               cursor: "pointer",
             }}
-            onClick={() => handleCategorySelection(category.key)}
+            onClick={() => handleCategorySelection(category.key, category.label)}
           >
             {category.label}
           </button>
@@ -51,9 +51,12 @@ const AddCategory = ({
       {/* Add Category button */}
       <button
         style={{ marginTop: "20px" }}
-        onClick={() =>
-          categorySelected(selectedCategory || categoriesKeys[0].key)
-        }
+        onClick={() => {
+          const key = selectedCategory || categoriesKeys[0].key;
+          const label =
+            categoriesKeys.find((c) => c.key === key)?.label ?? categoriesKeys[0].label;
+          categorySelected({ key, label });
+        }}
       >
         Add Category
       </button>

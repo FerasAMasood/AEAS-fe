@@ -16,6 +16,8 @@ export class DeviceCategoryRenderer extends BaseRenderer {
     const categoryId = parseInt(ctx.subsection.slug.replace('device_category_', ''), 10);
     const category = ctx.deviceCategories.find(cat => cat.id === categoryId);
     const categoryName = category?.name || 'Lighting';
+    const isCoolingRoom =
+      Boolean(categoryName) && categoryName.toLowerCase().includes('cooling room');
     const tableData = ctx.deviceCategoryTables[categoryId];
 
     if (!tableData || tableData.rows.length === 0) {
@@ -27,21 +29,20 @@ export class DeviceCategoryRenderer extends BaseRenderer {
       return;
     }
 
-    // Analysis intro is handled by decorator
     const tableDescription = `${categoryName} Consumption`;
 
-    // Table tracking is handled by decorator
-    content.push({
-      text: `Table ${ctx.tableCounter}: ${tableDescription}`,
-      style: 'tableCaption',
-      margin: [0, 6, 0, 6],
-      fontSize: 12
-    });
+    if (!isCoolingRoom) {
+      content.push({
+        text: `Table ${ctx.tableCounter}: ${tableDescription}`,
+        style: 'tableCaption',
+        margin: [0, 6, 0, 6],
+        fontSize: 12
+      });
 
-    // Add main device category table
-    const mainTable = ctx.buildDeviceCategoryTable(categoryId);
-    if (mainTable) {
-      content.push(mainTable);
+      const mainTable = ctx.buildDeviceCategoryTable(categoryId);
+      if (mainTable) {
+        content.push(mainTable);
+      }
     }
 
     // Add summary table
@@ -78,7 +79,7 @@ export class DeviceCategoryRenderer extends BaseRenderer {
       ? ctx.deviceCategorySankeyDataUrls.get(categoryId)
       : ctx.deviceCategoryChartDataUrls.get(categoryId);
 
-    if (chartDataUrl) {
+    if (chartDataUrl && !isCoolingRoom) {
       ctx.figureCounter++;
       const figureCaption = `${categoryName} Consumption`;
       const figureLabel = `Figure ${ctx.figureCounter}: ${figureCaption}`;

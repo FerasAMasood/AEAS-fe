@@ -83,6 +83,8 @@ export class DeviceCategoryStrategy implements SubsectionRenderStrategy {
     const categoryId = parseInt(subsection.slug!.replace('device_category_', ''), 10);
     const category = deviceCategories.find((cat: any) => cat.id === categoryId);
     const categoryName = category?.name || 'Lighting';
+    const isCoolingRoomPdf =
+      Boolean(categoryName) && categoryName.toLowerCase().includes('cooling room');
     const tableData = deviceCategoryTables[categoryId];
 
     if (!tableData || tableData.rows.length === 0) {
@@ -104,30 +106,30 @@ export class DeviceCategoryStrategy implements SubsectionRenderStrategy {
       });
     }
 
-    // Calculate table number
     let tableCounter = currentTableCounter;
-    tableCounter++;
-    const tableDescription = `${categoryName} Consumption`;
-    tables.push({
-      tableNumber: tableCounter,
-      description: tableDescription,
-      sectionNumber,
-      subsectionNumber: subsectionIndex + 1,
-      page: displayedPage
-    });
 
-    // Add table caption
-    content.push({
-      text: `Table ${tableCounter}: ${tableDescription}`,
-      style: 'tableCaption',
-      margin: [0, 6, 0, 6],
-      fontSize: 12
-    });
+    if (!isCoolingRoomPdf) {
+      tableCounter++;
+      const tableDescription = `${categoryName} Consumption`;
+      tables.push({
+        tableNumber: tableCounter,
+        description: tableDescription,
+        sectionNumber,
+        subsectionNumber: subsectionIndex + 1,
+        page: displayedPage
+      });
 
-    // Add main device category table
-    const mainTable = buildDeviceCategoryTable(categoryId);
-    if (mainTable) {
-      content.push(mainTable);
+      content.push({
+        text: `Table ${tableCounter}: ${tableDescription}`,
+        style: 'tableCaption',
+        margin: [0, 6, 0, 6],
+        fontSize: 12
+      });
+
+      const mainTable = buildDeviceCategoryTable(categoryId);
+      if (mainTable) {
+        content.push(mainTable);
+      }
     }
 
     // Add summary table
@@ -160,7 +162,7 @@ export class DeviceCategoryStrategy implements SubsectionRenderStrategy {
       ? deviceCategorySankeyDataUrls.get(categoryId)
       : deviceCategoryChartDataUrls.get(categoryId);
     
-    if (chartDataUrl) {
+    if (chartDataUrl && !isCoolingRoomPdf) {
       let figureCounter = currentFigureCounter;
       figureCounter++;
       const figureCaption = `${categoryName} Consumption`;

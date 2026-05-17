@@ -27,6 +27,9 @@ interface PropertyDevice {
   description: string | null;
   notes: string | null;
   factor: number;
+  voltage?: number | null;
+  current_amps?: number | null;
+  power_factor?: number | null;
   power: number;
   quantity: number;
   operation_hours: number;
@@ -40,7 +43,7 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
   const { data:categoriesList, isLoading, isError } = useQuery(`lookup-category`, () =>
     fetchData("lookups-search/?lookup_table=property_devices&lookup_field=device_category")
   );
-  const [categories, setCategories] = useState<Array<string>>([]);
+  const [categories, setCategories] = useState<Array<{ key: string; label: string }>>([]);
   const [savedDevices, setSavedDevices] = useState<PropertyDevice[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [categoriesDetails, setCategoriesDetails] = useState<{
@@ -67,10 +70,17 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
   const [expandedCategories, setExpandedCategories] = useState<Set<string>>(new Set()); // Track which categories show all devices
   const [hvacDetailsModal, setHvacDetailsModal] = useState<{ categoryId: string; categoryName: string } | null>(null);
   const [hvacDetailsByCategory, setHvacDetailsByCategory] = useState<Record<string, HvacDetails>>({});
-  const categoriesKeys = (!isLoading && !isError) ? categoriesList.filter(((cat: { id: string; })=>categories.indexOf(cat.id) === -1)) : [];
-  const handleAddCategory = (cat: any)=>{
-    setCategories([...categories, cat])
-  }
+  const categoriesKeys = (!isLoading && !isError)
+    ? categoriesList.filter(
+        (cat: { id: string }) => categories.findIndex((c) => c.key === cat.id) === -1
+      )
+    : [];
+  const handleAddCategory = (cat: { key: string; label: string }) => {
+    setCategories([...categories, cat]);
+  };
+
+  const isCoolingRoomCategoryName = (name: string) =>
+    name.toLowerCase().includes("cooling room");
   
   const saveDevices = async () => {
     if (!propertyId) {
@@ -87,12 +97,35 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
       const devices = categoriesDetails[categoryId];
       transformedItems[categoryId] = Object.keys(devices).map((index) => {
         const device = devices[index];
+        const voltage = device["voltage"] != null && device["voltage"] !== "" ? parseFloat(device["voltage"]) : null;
+        const currentAmps =
+          device["current_amps"] != null && device["current_amps"] !== ""
+            ? parseFloat(device["current_amps"])
+            : null;
+        const powerFactor =
+          device["power_factor"] != null && device["power_factor"] !== ""
+            ? parseFloat(device["power_factor"])
+            : null;
+        let wattage = parseFloat(device["wattage"] || device["power"] || "0");
+        if (
+          voltage != null &&
+          currentAmps != null &&
+          powerFactor != null &&
+          voltage > 0 &&
+          currentAmps > 0 &&
+          powerFactor > 0
+        ) {
+          wattage = voltage * currentAmps * powerFactor;
+        }
         return {
           device_key: device['device_key'] || '',
           description: device['description'] || null,
           notes: device['notes'] || device['audtiorNotes'] || null, // Check for notes field
           factor: parseFloat(device['factor'] || '1'),
-          wattage: parseFloat(device['wattage'] || device['power'] || '0'), // Backend expects 'wattage'
+          voltage,
+          current_amps: currentAmps,
+          power_factor: powerFactor,
+          wattage,
           quantity: parseInt(device['quantity'] || '0', 10),
           op_hours: parseFloat(device['op_hours'] || device['operation_hours'] || '0'), // Backend expects 'op_hours'
           total_consumption: parseFloat(device['total_consumption'] || '0'),
@@ -279,6 +312,13 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
                       <tr style={{ backgroundColor: "#f5f5f5" }}>
                         <th style={{ padding: "8px", textAlign: "left" }}>Device</th>
                         <th style={{ padding: "8px", textAlign: "left" }}>Description</th>
+                        {isCoolingRoomCategoryName(categoryName) && (
+                          <>
+                            <th style={{ padding: "8px", textAlign: "left" }}>Voltage (V)</th>
+                            <th style={{ padding: "8px", textAlign: "left" }}>Current (A)</th>
+                            <th style={{ padding: "8px", textAlign: "left" }}>PF</th>
+                          </>
+                        )}
                         <th style={{ padding: "8px", textAlign: "left" }}>Power (W)</th>
                         <th style={{ padding: "8px", textAlign: "left" }}>Quantity</th>
                         <th style={{ padding: "8px", textAlign: "left" }}>Factor</th>
@@ -293,6 +333,13 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
                         <tr key={device.id}>
                           <td style={{ padding: "8px" }}>{device.device?.lookup_value || device.device_key}</td>
                           <td style={{ padding: "8px" }}>{device.description || "-"}</td>
+                          {isCoolingRoomCategoryName(categoryName) && (
+                            <>
+                              <td style={{ padding: "8px" }}>{device.voltage ?? "-"}</td>
+                              <td style={{ padding: "8px" }}>{device.current_amps ?? "-"}</td>
+                              <td style={{ padding: "8px" }}>{device.power_factor ?? "-"}</td>
+                            </>
+                          )}
                           <td style={{ padding: "8px" }}>{device.power}</td>
                           <td style={{ padding: "8px" }}>{device.quantity}</td>
                           <td style={{ padding: "8px" }}>{device.factor}</td>
@@ -355,7 +402,16 @@ const ElectricalDevicesList = forwardRef<{ save: () => Promise<void> }, { proper
         <h3 style={{ marginBottom: "15px" }}>Add New Devices</h3>
         <AddCategory categorySelected={handleAddCategory} categoriesKeys={categoriesKeys.map(((cat: { id: any; lookup_value: any; })=>{return {key:cat.id, label:cat.lookup_value}}))} />
       {categories.length > 0 &&
-        categories.map((category) => <CategorySection key={category} onCategoryDetailsUpdated={(categoryDetails, category)=>{setCategoriesDetails({...categoriesDetails,[category]:categoryDetails})}} category={category} />)}
+        categories.map((cat, idx) => (
+          <CategorySection
+            key={`${cat.key}-${idx}`}
+            categoryKey={cat.key}
+            categoryLabel={cat.label}
+            onCategoryDetailsUpdated={(categoryDetails, categoryKey) => {
+              setCategoriesDetails({ ...categoriesDetails, [categoryKey]: categoryDetails });
+            }}
+          />
+        ))}
     </div>
 
     {/* Recommendations Modal */}

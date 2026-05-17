@@ -42,7 +42,134 @@ type DeviceGroupRow = {
   operationHours: number;
   totalConsumption: number;
   quantity: number;
+  voltage: number | null;
+  currentAmps: number | null;
+  powerFactor: number | null;
 };
+
+function isCoolingRoomCategoryName(name: string | undefined | null): boolean {
+  return Boolean(name && name.toLowerCase().includes('cooling room'));
+}
+
+/** Worked example from first row with V/I/PF: P_kW = (V×I×PF)/1000, E_kWh = P_kW × operating hours. */
+type CoolingRoomEquationSample = {
+  v: number;
+  i: number;
+  pf: number;
+  powerKw: number;
+  opHours: number;
+  energyKwh: number;
+};
+
+function getCoolingRoomEquationSample(rows: DeviceGroupRow[]): CoolingRoomEquationSample | null {
+  for (const row of rows) {
+    const v = row.voltage;
+    const i = row.currentAmps;
+    const pf = row.powerFactor;
+    if (
+      v == null ||
+      i == null ||
+      pf == null ||
+      !Number.isFinite(v) ||
+      !Number.isFinite(i) ||
+      !Number.isFinite(pf) ||
+      v <= 0 ||
+      i <= 0 ||
+      pf <= 0
+    ) {
+      continue;
+    }
+    const opHours = row.operationHours;
+    if (!Number.isFinite(opHours) || opHours < 0) {
+      continue;
+    }
+    const powerW = v * i * pf;
+    const powerKw = powerW / 1000;
+    const energyKwh = powerKw * opHours;
+    return { v, i, pf, powerKw, opHours, energyKwh };
+  }
+  return null;
+}
+
+function formatEquationNumber(value: number, fractionDigits: number): string {
+  return value.toLocaleString(undefined, {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: fractionDigits,
+  });
+}
+
+/** Aggregated HVAC row by air-conditioner capacity (ton), derived from property devices. */
+type HvacConsumptionAggRow = {
+  capacityLabel: string;
+  quantity: number;
+  operationHours: number;
+  consumptionKwh: number;
+  percentage: number;
+};
+
+function isHvacCategoryLabel(categoryLabel: string): boolean {
+  const L = categoryLabel.toLowerCase();
+  return L.includes('hvac') || L.includes('havac');
+}
+
+/**
+ * Derive capacity bucket: numeric ton from "1.5 ton", description "2", device key, or Fault/Other.
+ */
+function parseHvacCapacityTonLabel(device: {
+  description?: string | null;
+  device?: { lookup_value?: string };
+  device_key?: string;
+}): string {
+  const desc = String(device.description ?? '').trim();
+  const name = String(device.device?.lookup_value ?? device.device_key ?? '');
+  const combined = `${desc} ${name}`.toLowerCase();
+  if (/\bfault\b/i.test(desc) || /\bfault\b/i.test(name)) {
+    return 'Fault';
+  }
+  const tonMatch = combined.match(/(\d+(?:\.\d+)?)\s*tons?\b/);
+  if (tonMatch) {
+    const n = parseFloat(tonMatch[1]);
+    return Number.isFinite(n) ? String(n) : 'Other';
+  }
+  const onlyNum = desc.match(/^(\d+(?:\.\d+)?)\s*$/);
+  if (onlyNum) {
+    const n = parseFloat(onlyNum[1]);
+    if (Number.isFinite(n) && n > 0 && n <= 30) {
+      return String(n);
+    }
+  }
+  const key = String(device.device_key ?? '').trim();
+  if (/^\d+(\.\d+)?$/.test(key)) {
+    return key;
+  }
+  return 'Other';
+}
+
+function compareHvacCapacityLabels(a: string, b: string): number {
+  const rank = (s: string) => {
+    const L = s.toLowerCase();
+    if (L === 'fault') return { t: 2, n: 0 };
+    if (L === 'other') return { t: 3, n: 0 };
+    const v = parseFloat(s);
+    if (Number.isFinite(v) && /^\d+(\.\d+)?$/.test(s.trim())) {
+      return { t: 0, n: v };
+    }
+    return { t: 1, n: 0, s: L };
+  };
+  const ra = rank(a);
+  const rb = rank(b);
+  if (ra.t !== rb.t) return ra.t - rb.t;
+  if (ra.t === 0 && rb.t === 0) return ra.n - rb.n;
+  if (ra.t === 1 && rb.t === 1) return (ra.s || '').localeCompare(rb.s || '');
+  return 0;
+}
+
+function formatHvacCapacityDisplay(label: string): string {
+  if (label === 'Fault' || label === 'Other') return label;
+  const v = parseFloat(label);
+  if (!Number.isFinite(v)) return label;
+  return Number.isInteger(v) ? String(v) : String(v);
+}
 
 type RenderDeviceCategoryParams = {
   categoryId: number;
@@ -859,7 +986,36 @@ export default function DocumentEditor() {
         device.device?.name ||
         device.device_key ||
         'Unspecified device';
-      const power = Number(device.power) || 0;
+      const categoryLabel =
+        device.category?.lookup_value ||
+        device.category?.name ||
+        device.category_name ||
+        '';
+      const isCoolingRow = isCoolingRoomCategoryName(categoryLabel);
+      const voltage =
+        device.voltage != null && device.voltage !== ''
+          ? Number(device.voltage)
+          : null;
+      const currentAmps =
+        device.current_amps != null && device.current_amps !== ''
+          ? Number(device.current_amps)
+          : null;
+      const powerFactor =
+        device.power_factor != null && device.power_factor !== ''
+          ? Number(device.power_factor)
+          : null;
+      let power = Number(device.power) || 0;
+      if (
+        isCoolingRow &&
+        voltage != null &&
+        currentAmps != null &&
+        powerFactor != null &&
+        voltage > 0 &&
+        currentAmps > 0 &&
+        powerFactor > 0
+      ) {
+        power = voltage * currentAmps * powerFactor;
+      }
       const operationHours = Number(device.operation_hours) || 0;
       const quantity = Number(device.quantity) || 0;
       const totalConsumption =
@@ -868,7 +1024,9 @@ export default function DocumentEditor() {
 
       // Include categoryId in groupKey to ensure devices with same key in different categories are treated separately
       // This prevents collisions when two devices in different categories have the same device_key
-      const groupKey = `${categoryId}|${deviceKey}|${power}|${operationHours}`;
+      const groupKey = isCoolingRow
+        ? `${categoryId}|${deviceKey}|${voltage ?? ''}|${currentAmps ?? ''}|${powerFactor ?? ''}|${operationHours}`
+        : `${categoryId}|${deviceKey}|${power}|${operationHours}`;
       const existing = rowMaps[categoryId]!.get(groupKey);
 
       if (existing) {
@@ -881,6 +1039,9 @@ export default function DocumentEditor() {
           operationHours,
           totalConsumption,
           quantity,
+          voltage: isCoolingRow ? voltage : null,
+          currentAmps: isCoolingRow ? currentAmps : null,
+          powerFactor: isCoolingRow ? powerFactor : null,
         });
       }
 
@@ -900,6 +1061,61 @@ export default function DocumentEditor() {
     });
 
     return tables;
+  }, [propertyDevices]);
+
+  /** HVAC devices grouped by capacity (ton) for consumption table. */
+  const hvacConsumptionByCategoryId = useMemo(() => {
+    type Acc = { qty: number; cons: number; opW: number; opQ: number };
+    const bucketsByCat = new Map<number, Map<string, Acc>>();
+
+    propertyDevices.forEach((device: any) => {
+      const categoryLabel =
+        device.category?.lookup_value ||
+        device.category?.name ||
+        device.category_name ||
+        '';
+      if (!isHvacCategoryLabel(categoryLabel)) return;
+      const categoryId = Number(device.category_id);
+      if (!Number.isFinite(categoryId)) return;
+
+      const label = parseHvacCapacityTonLabel(device);
+      if (!bucketsByCat.has(categoryId)) {
+        bucketsByCat.set(categoryId, new Map());
+      }
+      const m = bucketsByCat.get(categoryId)!;
+      const q = Number(device.quantity) || 0;
+      const op = Number(device.operation_hours) || 0;
+      const power = Number(device.power) || 0;
+      const lineCons =
+        Number(device.total_consumption) ||
+        power * op * (q || 1);
+
+      const acc: Acc = m.get(label) ?? { qty: 0, cons: 0, opW: 0, opQ: 0 };
+      acc.qty += q;
+      acc.cons += lineCons;
+      const weight = q > 0 ? q : 1;
+      acc.opW += op * weight;
+      acc.opQ += weight;
+      m.set(label, acc);
+    });
+
+    const out: Record<number, HvacConsumptionAggRow[]> = {};
+    bucketsByCat.forEach((map, categoryId) => {
+      const labels = Array.from(map.keys()).sort(compareHvacCapacityLabels);
+      const totalCons = labels.reduce((s, lab) => s + (map.get(lab)?.cons ?? 0), 0);
+      out[categoryId] = labels.map((capacityLabel) => {
+        const acc = map.get(capacityLabel)!;
+        const operationHours = acc.opQ > 0 ? acc.opW / acc.opQ : 0;
+        return {
+          capacityLabel,
+          quantity: acc.qty,
+          operationHours,
+          consumptionKwh: acc.cons,
+          percentage: totalCons > 0 ? (acc.cons / totalCons) * 100 : 0,
+        };
+      });
+    });
+    return out;
   }, [propertyDevices]);
 
   // Device category map for all device categories
@@ -948,15 +1164,13 @@ export default function DocumentEditor() {
     }: RenderDeviceCategoryParams) => {
       const tableData = deviceCategoryTables[categoryId];
       
-      // Check if this is an HVAC or cooling room category (show only intro/outro, no tables or charts)
+      // HVAC: intro/outro + optional AI paragraph only (no device tables). Cooling room uses device tables with V/I/PF.
       const isHvac = categoryName && (
         categoryName.toLowerCase().includes('hvac') ||
         categoryName.toLowerCase().includes('havac')
       );
-      const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling room');
 
-      // For HVAC or cooling room system, show the paragraph only (no tables, no charts)
-      if (isHvac || isCoolingRoom) {
+      if (isHvac) {
         const handleGenerateHvacAnalysis = async () => {
           if (!report?.property_id) return;
           setHvacAnalysisGenerating(true);
@@ -992,6 +1206,184 @@ export default function DocumentEditor() {
                 {subsection.analysis_intro}
               </div>
             )}
+            {(() => {
+              const hvacRows = hvacConsumptionByCategoryId[categoryId] ?? [];
+              const hvacTotal = hvacRows.reduce((s, r) => s + r.consumptionKwh, 0);
+              if (hvacRows.length === 0) {
+                return (
+                  <div
+                    style={{
+                      marginBottom: '16px',
+                      padding: '12px',
+                      border: '1px solid #ccc',
+                      borderRadius: '4px',
+                      color: '#666666',
+                      fontSize: '14px',
+                    }}
+                  >
+                    {
+                      'No HVAC device data with identifiable capacity to summarize. Add devices under this category (e.g. capacity in description or device name such as "1.5 ton").'
+                    }
+                  </div>
+                );
+              }
+              return (
+                <>
+                  <div
+                    style={{
+                      marginBottom: '12px',
+                      fontSize: '14px',
+                      fontWeight: 'bold',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '12px',
+                    }}
+                  >
+                    <span>HVAC Consumption</span>
+                    {onOpenAnalysisModal && (
+                      <button
+                        type="button"
+                        onClick={onOpenAnalysisModal}
+                        style={{
+                          padding: '6px 14px',
+                          backgroundColor: '#228B22',
+                          color: '#ffffff',
+                          border: 'none',
+                          borderRadius: '4px',
+                          cursor: 'pointer',
+                          fontSize: '13px',
+                        }}
+                      >
+                        Analysis
+                      </button>
+                    )}
+                  </div>
+                  <table
+                    style={{
+                      width: '100%',
+                      borderCollapse: 'collapse',
+                      border: '1px solid #000000',
+                      color: '#000000',
+                      marginBottom: '16px',
+                    }}
+                  >
+                    <thead>
+                      <tr>
+                        <th
+                          style={{
+                            backgroundColor: '#228B22',
+                            color: '#ffffff',
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            textAlign: 'left',
+                          }}
+                        >
+                          Air conditioner capacity (ton)
+                        </th>
+                        <th
+                          style={{
+                            backgroundColor: '#228B22',
+                            color: '#ffffff',
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            textAlign: 'right',
+                          }}
+                        >
+                          Quantity
+                        </th>
+                        <th
+                          style={{
+                            backgroundColor: '#228B22',
+                            color: '#ffffff',
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            textAlign: 'right',
+                          }}
+                        >
+                          operation time(h/Year)
+                        </th>
+                        <th
+                          style={{
+                            backgroundColor: '#228B22',
+                            color: '#ffffff',
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            textAlign: 'right',
+                          }}
+                        >
+                          consumption (kWh/Year)
+                        </th>
+                        <th
+                          style={{
+                            backgroundColor: '#228B22',
+                            color: '#ffffff',
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            textAlign: 'right',
+                          }}
+                        >
+                          Percentage (%)
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {hvacRows.map((r, i) => (
+                        <tr key={`${r.capacityLabel}-${i}`}>
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>
+                            {formatHvacCapacityDisplay(r.capacityLabel)}
+                          </td>
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>
+                            {formatNumber(r.quantity, 0)}
+                          </td>
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>
+                            {formatNumber(r.operationHours, 0)}
+                          </td>
+                          {i === 0 ? (
+                            <td
+                              rowSpan={hvacRows.length + 1}
+                              style={{
+                                padding: '8px 12px',
+                                border: '1px solid #000000',
+                                textAlign: 'right',
+                                verticalAlign: 'middle',
+                              }}
+                            >
+                              {formatNumber(hvacTotal, 2)}
+                            </td>
+                          ) : null}
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>
+                            {formatNumber(r.percentage, 0)}
+                          </td>
+                        </tr>
+                      ))}
+                      <tr>
+                        <td
+                          colSpan={3}
+                          style={{
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            fontWeight: 'bold',
+                          }}
+                        >
+                          Total
+                        </td>
+                        <td
+                          style={{
+                            padding: '8px 12px',
+                            border: '1px solid #000000',
+                            fontWeight: 'bold',
+                            textAlign: 'right',
+                          }}
+                        >
+                          {formatNumber(100, 0)}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </>
+              );
+            })()}
             {/* AI-generated HVAC paragraph (HVAC section only) */}
             {isHvac && (
               <div
@@ -1041,34 +1433,11 @@ export default function DocumentEditor() {
                 {subsection.analysis_outro}
               </div>
             )}
-            {/* Power and Energy equations at end of cooling room section */}
-            {isCoolingRoom && (
-              <div
-                style={{
-                  marginTop: '24px',
-                  fontSize: '14px',
-                  lineHeight: '1.8',
-                  color: '#333333',
-                  fontFamily: 'inherit',
-                }}
-              >
-                <div style={{ marginBottom: '16px' }}>
-                  <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Power (p) calculation:</div>
-                  <div>p = V × I × PF</div>
-                  <div>= 8.5 × 0.38 × 0.8</div>
-                  <div>= 2.58 kW</div>
-                </div>
-                <div>
-                  <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Energy (E) calculation:</div>
-                  <div>E = P × Operating Hour</div>
-                  <div>= 2.58 × 5475</div>
-                  <div>= 14,147 kWh</div>
-                </div>
-              </div>
-            )}
           </>
         );
       }
+
+      const isCoolingRoom = isCoolingRoomCategoryName(categoryName);
       
       if (!tableData || tableData.rows.length === 0) {
         return (
@@ -1093,23 +1462,83 @@ export default function DocumentEditor() {
               {subsection.analysis_intro}
             </div>
           )}
-          <div
-            style={{
-              marginBottom: '12px',
-              fontSize: '14px',
-              fontWeight: 'bold',
-              display: 'flex',
-              justifyContent: 'space-between',
-              alignItems: 'center',
-              gap: '12px',
-            }}
-          >
-            <span>
-              {categoryName && categoryName.length > 0
-                ? `${categoryName} Consumption`
-                : 'Lighting Consumption'}
-            </span>
-            {onOpenAnalysisModal && (
+          {!isCoolingRoom && (
+            <>
+              <div
+                style={{
+                  marginBottom: '12px',
+                  fontSize: '14px',
+                  fontWeight: 'bold',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '12px',
+                }}
+              >
+                <span>
+                  {categoryName && categoryName.length > 0
+                    ? `${categoryName} Consumption`
+                    : 'Lighting Consumption'}
+                </span>
+                {onOpenAnalysisModal && (
+                  <button
+                    onClick={onOpenAnalysisModal}
+                    style={{
+                      padding: '6px 14px',
+                      backgroundColor: '#228B22',
+                      color: '#ffffff',
+                      border: 'none',
+                      borderRadius: '4px',
+                      cursor: 'pointer',
+                      fontSize: '13px',
+                    }}
+                  >
+                    Analysis
+                  </button>
+                )}
+              </div>
+              <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                <thead>
+                  <tr>
+                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Device type</th>
+                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Watt</th>
+                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Operation Time(h/Year)</th>
+                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Total number</th>
+                    <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Consumption (kWh)</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tableData.rows.map((row, idx) => (
+                    <tr key={`${row.deviceKey}-${idx}`}>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>{row.deviceKey}</td>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.power, 0)}</td>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.operationHours)}</td>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.quantity, 0)}</td>
+                      <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.totalConsumption)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <td colSpan={4} style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                      Grand Total
+                    </td>
+                    <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                      {formatNumber(tableData.grandTotal)}
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </>
+          )}
+          {isCoolingRoom && onOpenAnalysisModal && (
+            <div
+              style={{
+                marginBottom: '12px',
+                display: 'flex',
+                justifyContent: 'flex-end',
+              }}
+            >
               <button
                 onClick={onOpenAnalysisModal}
                 style={{
@@ -1124,41 +1553,52 @@ export default function DocumentEditor() {
               >
                 Analysis
               </button>
-            )}
-          </div>
-          <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
-            <thead>
-              <tr>
-                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Device type</th>
-                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Watt</th>
-                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Operation Time(h/Year)</th>
-                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Total number</th>
-                <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Consumption (kWh)</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tableData.rows.map((row, idx) => (
-                <tr key={`${row.deviceKey}-${idx}`}>
-                  <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>{row.deviceKey}</td>
-                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.power, 0)}</td>
-                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.operationHours)}</td>
-                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.quantity, 0)}</td>
-                  <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.totalConsumption)}</td>
-                </tr>
-              ))}
-            </tbody>
-            <tfoot>
-              <tr>
-                <td colSpan={4} style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
-                  Grand Total
-                </td>
-                <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
-                  {formatNumber(tableData.grandTotal)}
-                </td>
-              </tr>
-            </tfoot>
-          </table>
+            </div>
+          )}
+          {isCoolingRoom &&
+            (() => {
+              const eq = getCoolingRoomEquationSample(tableData.rows);
+              if (!eq) {
+                return (
+                  <div style={{ marginTop: '12px', fontSize: '13px', lineHeight: '1.6', color: '#333333' }}>
+                    Power (W) is calculated as <strong>V × I × PF</strong> (voltage × current × power factor). Enter voltage, current, and power factor on a device row to show the worked power and energy calculations below.
+                  </div>
+                );
+              }
+              return (
+                <div
+                  style={{
+                    marginTop: '24px',
+                    fontSize: '14px',
+                    lineHeight: '1.8',
+                    color: '#333333',
+                    fontFamily: 'inherit',
+                  }}
+                >
+                  <div style={{ marginBottom: '16px' }}>
+                    <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Power (p) calculation:</div>
+                    <div>p = V × I × PF</div>
+                    <div>
+                      = {formatEquationNumber(eq.v, 2)} × {formatEquationNumber(eq.i, 2)} ×{' '}
+                      {formatEquationNumber(eq.pf, 3)}
+                    </div>
+                    <div>= {formatEquationNumber(eq.powerKw, 2)} kW</div>
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 'bold', marginBottom: '4px' }}>Energy (E) calculation:</div>
+                    <div>E = P × Operating Hour</div>
+                    <div>
+                      = {formatEquationNumber(eq.powerKw, 2)} × {formatEquationNumber(eq.opHours, 0)}
+                    </div>
+                    <div>= {formatEquationNumber(eq.energyKwh, 0)} kWh</div>
+                  </div>
+                </div>
+              );
+            })()}
           {(() => {
+            if (isCoolingRoom) {
+              return null;
+            }
             const summaryMap = new Map<string, number>();
             tableData.rows.forEach((row) => {
               summaryMap.set(
@@ -1176,45 +1616,51 @@ export default function DocumentEditor() {
               return null;
             }
 
+            const isElectricalAppliances = Boolean(
+              categoryName && categoryName.toLowerCase().includes('electrical appliances')
+            );
+
             return (
               <>
-                <div style={{ marginTop: '24px', marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
-                  Total {categoryName || 'Lighting'} Consumption
-                </div>
-                <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
-                  <thead>
-                    <tr>
-                      <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Device type</th>
-                      <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Consumption (kWh)</th>
-                      <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Percentage (%)</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summaryRows.map((row, idx) => (
-                      <tr key={`${row.deviceKey}-${idx}`}>
-                        <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>{row.deviceKey}</td>
-                        <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.totalConsumption)}</td>
-                        <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.percentage)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                  <tfoot>
-                    <tr>
-                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
-                        Grand Total
-                      </td>
-                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
-                        {formatNumber(tableData.grandTotal)}
-                      </td>
-                      <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
-                        100.00
-                      </td>
-                    </tr>
-                  </tfoot>
-                </table>
+                {!isElectricalAppliances && (
+                  <>
+                    <div style={{ marginTop: '24px', marginBottom: '12px', fontSize: '14px', fontWeight: 'bold' }}>
+                      Total {categoryName || 'Lighting'} Consumption
+                    </div>
+                    <table style={{ width: '100%', borderCollapse: 'collapse', border: '1px solid #000000', color: '#000000' }}>
+                      <thead>
+                        <tr>
+                          <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'left' }}>Device type</th>
+                          <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Consumption (kWh)</th>
+                          <th style={{ backgroundColor: '#228B22', color: '#ffffff', padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>Percentage (%)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {summaryRows.map((row, idx) => (
+                          <tr key={`${row.deviceKey}-${idx}`}>
+                            <td style={{ padding: '8px 12px', border: '1px solid #000000' }}>{row.deviceKey}</td>
+                            <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.totalConsumption)}</td>
+                            <td style={{ padding: '8px 12px', border: '1px solid #000000', textAlign: 'right' }}>{formatNumber(row.percentage)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                            Grand Total
+                          </td>
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                            {formatNumber(tableData.grandTotal)}
+                          </td>
+                          <td style={{ padding: '8px 12px', border: '1px solid #000000', fontWeight: 'bold', textAlign: 'right' }}>
+                            100.00
+                          </td>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </>
+                )}
                 {(() => {
-                  const isElectricalAppliances = categoryName && 
-                    categoryName.toLowerCase().includes('electrical appliances');
                   // Cooling room: no chart (section already shows only intro/outro, no table)
                   if (isElectricalAppliances) {
                     // Render Sankey chart for electrical appliances
@@ -1349,7 +1795,16 @@ export default function DocumentEditor() {
         </>
       );
     },
-    [deviceCategoryTables, formatNumber, getHvacDetailsFromStorage, hvacAnalysis, hvacAnalysisGenerating, report, showNotification]
+    [
+      deviceCategoryTables,
+      formatNumber,
+      getHvacDetailsFromStorage,
+      hvacAnalysis,
+      hvacAnalysisGenerating,
+      hvacConsumptionByCategoryId,
+      report,
+      showNotification,
+    ]
   );
 
   const categoryAnalysisHasChanges = useMemo(
@@ -1676,6 +2131,11 @@ export default function DocumentEditor() {
       return null;
     }
 
+    const categoryMeta = deviceCategories.find((c) => c.id === categoryId);
+    if (isCoolingRoomCategoryName(categoryMeta?.name)) {
+      return null;
+    }
+
     return {
       table: {
         headerRows: 1,
@@ -1712,6 +2172,15 @@ export default function DocumentEditor() {
   const buildDeviceCategorySummaryTable = (categoryId: number): ContentTable | null => {
     const tableData = deviceCategoryTables[categoryId];
     if (!tableData || tableData.rows.length === 0) {
+      return null;
+    }
+
+    const categoryMeta = deviceCategories.find((c) => c.id === categoryId);
+    const metaName = categoryMeta?.name ?? '';
+    if (metaName.toLowerCase().includes('electrical appliances')) {
+      return null;
+    }
+    if (isCoolingRoomCategoryName(metaName)) {
       return null;
     }
 
@@ -1756,6 +2225,51 @@ export default function DocumentEditor() {
       },
       layout: 'lightHorizontalLines',
       margin: [0, 0, 0, 12]
+    };
+  };
+
+  const buildHvacConsumptionPdfTable = (rows: HvacConsumptionAggRow[]): ContentTable | null => {
+    if (!rows.length) return null;
+    const totalCons = rows.reduce((s, r) => s + r.consumptionKwh, 0);
+    const spanRows = rows.length + 1;
+    const body = [
+      [
+        { text: 'Air conditioner capacity (ton)', style: 'tableHeader' },
+        { text: 'Quantity', style: 'tableHeader' },
+        { text: 'operation time(h/Year)', style: 'tableHeader' },
+        { text: 'consumption (kWh/Year)', style: 'tableHeader' },
+        { text: 'Percentage (%)', style: 'tableHeader' },
+      ],
+      ...rows.map((r, i) => [
+        { text: formatHvacCapacityDisplay(r.capacityLabel), style: 'tableCell' },
+        { text: formatNumber(r.quantity, 0), style: 'tableCell', alignment: 'right' as const },
+        { text: formatNumber(r.operationHours, 0), style: 'tableCell', alignment: 'right' as const },
+        i === 0
+          ? {
+              text: formatNumber(totalCons, 2),
+              style: 'tableCell',
+              alignment: 'right' as const,
+              rowSpan: spanRows,
+            }
+          : {},
+        { text: formatNumber(r.percentage, 0), style: 'tableCell', alignment: 'right' as const },
+      ]),
+      [
+        { text: 'Total', colSpan: 3, style: 'tableCell', bold: true },
+        {},
+        {},
+        {},
+        { text: formatNumber(100, 0), style: 'tableCell', alignment: 'right' as const, bold: true },
+      ],
+    ] as unknown as ContentTable['table']['body'];
+    return {
+      table: {
+        headerRows: 1,
+        widths: ['*', 'auto', 'auto', 'auto', 'auto'],
+        body,
+      },
+      layout: 'lightHorizontalLines',
+      margin: [0, 0, 0, 12],
     };
   };
 
@@ -2901,15 +3415,14 @@ export default function DocumentEditor() {
                 const categoryName = category?.name || 'Lighting';
                 const tableData = deviceCategoryTables[categoryId];
                 
-                // Check if this is an HVAC or cooling room category (only intro/outro, no tables)
                 const isHvac = categoryName && (
                   categoryName.toLowerCase().includes('hvac') ||
                   categoryName.toLowerCase().includes('havac')
                 );
-                const isCoolingRoom = categoryName && categoryName.toLowerCase().includes('cooling room');
 
-                // For HVAC or cooling room system, only show the paragraph (no tables)
-                if (isHvac || isCoolingRoom) {
+                if (isHvac) {
+                  const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
+                  const hvacAggRows = hvacConsumptionByCategoryId[categoryId] ?? [];
                   // Add analysis intro if available
                   if (subsection.analysis_intro) {
                     content.push({
@@ -2919,8 +3432,28 @@ export default function DocumentEditor() {
                       alignment: 'left'
                     });
                   }
+                  if (hvacAggRows.length > 0) {
+                    tableCounter++;
+                    tables.push({
+                      tableNumber: tableCounter,
+                      description: 'HVAC Consumption',
+                      sectionNumber: sectionNumber ?? 0,
+                      subsectionNumber: subsectionIndex + 1,
+                      page: displayedPage
+                    });
+                    content.push({
+                      text: `Table ${tableCounter}: HVAC Consumption`,
+                      style: 'tableCaption',
+                      margin: [0, 6, 0, 6],
+                      fontSize: 12
+                    });
+                    const hvacPdfTable = buildHvacConsumptionPdfTable(hvacAggRows);
+                    if (hvacPdfTable) {
+                      content.push(hvacPdfTable);
+                    }
+                  }
                   // Add AI-generated HVAC paragraph (HVAC section only)
-                  if (isHvac && hvacAnalysis) {
+                  if (hvacAnalysis) {
                     content.push({
                       text: hvacAnalysis,
                       style: 'bodyText',
@@ -2937,30 +3470,8 @@ export default function DocumentEditor() {
                       alignment: 'left'
                     });
                   }
-                  // Power and Energy equations at end of cooling room section
-                  if (isCoolingRoom) {
-                    content.push({
-                      text: 'Power (p) calculation:',
-                      style: 'bodyText',
-                      margin: [0, 16, 0, 4],
-                      alignment: 'left',
-                      bold: true
-                    });
-                    content.push({ text: 'p = V × I × PF', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
-                    content.push({ text: '= 8.5 × 0.38 × 0.8', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
-                    content.push({ text: '= 2.58 kW', style: 'bodyText', margin: [0, 0, 0, 12], alignment: 'left' });
-                    content.push({
-                      text: 'Energy (E) calculation:',
-                      style: 'bodyText',
-                      margin: [0, 0, 0, 4],
-                      alignment: 'left',
-                      bold: true
-                    });
-                    content.push({ text: 'E = P × Operating Hour', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
-                    content.push({ text: '= 2.58 × 5475', style: 'bodyText', margin: [0, 0, 0, 4], alignment: 'left' });
-                    content.push({ text: '= 14,147 kWh', style: 'bodyText', margin: [0, 0, 0, 12], alignment: 'left' });
-                  }
                 } else if (tableData && tableData.rows.length > 0) {
+                  const isCoolingRoomPdf = isCoolingRoomCategoryName(categoryName);
                   // Add analysis intro if available
                   if (subsection.analysis_intro) {
                     content.push({
@@ -2971,30 +3482,102 @@ export default function DocumentEditor() {
                     });
                   }
 
-                  // Calculate table number
-                  tableCounter++;
-                  const tableDescription = `${categoryName} Consumption`;
                   const displayedPage = calculateSubsectionPage(sectionIndex, subsectionIndex, sections);
-                  tables.push({
-                    tableNumber: tableCounter,
-                    description: tableDescription,
-                    sectionNumber: sectionNumber ?? 0, // First section uses 0
-                    subsectionNumber: subsectionIndex + 1,
-                    page: displayedPage
-                  });
 
-                  // Add table caption
-                  content.push({
-                    text: `Table ${tableCounter}: ${tableDescription}`,
-                    style: 'tableCaption',
-                    margin: [0, 6, 0, 6],
-                    fontSize: 12
-                  });
+                  if (!isCoolingRoomPdf) {
+                    tableCounter++;
+                    const tableDescription = `${categoryName} Consumption`;
+                    tables.push({
+                      tableNumber: tableCounter,
+                      description: tableDescription,
+                      sectionNumber: sectionNumber ?? 0, // First section uses 0
+                      subsectionNumber: subsectionIndex + 1,
+                      page: displayedPage
+                    });
 
-                  // Add main device category table
-                  const mainTable = buildDeviceCategoryTable(categoryId);
-                  if (mainTable) {
-                    content.push(mainTable);
+                    content.push({
+                      text: `Table ${tableCounter}: ${tableDescription}`,
+                      style: 'tableCaption',
+                      margin: [0, 6, 0, 6],
+                      fontSize: 12
+                    });
+
+                    const mainTable = buildDeviceCategoryTable(categoryId);
+                    if (mainTable) {
+                      content.push(mainTable);
+                    }
+                  }
+
+                  if (isCoolingRoomPdf && tableData.rows.length > 0) {
+                    const eqPdf = getCoolingRoomEquationSample(tableData.rows);
+                    if (eqPdf) {
+                      content.push({
+                        text: 'Power (p) calculation:',
+                        style: 'bodyText',
+                        margin: [0, 12, 0, 4],
+                        alignment: 'left',
+                        bold: true,
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: 'p = V × I × PF',
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 4],
+                        alignment: 'left',
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: `= ${formatEquationNumber(eqPdf.v, 2)} × ${formatEquationNumber(eqPdf.i, 2)} × ${formatEquationNumber(eqPdf.pf, 3)}`,
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 4],
+                        alignment: 'left',
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: `= ${formatEquationNumber(eqPdf.powerKw, 2)} kW`,
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 12],
+                        alignment: 'left',
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: 'Energy (E) calculation:',
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 4],
+                        alignment: 'left',
+                        bold: true,
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: 'E = P × Operating Hour',
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 4],
+                        alignment: 'left',
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: `= ${formatEquationNumber(eqPdf.powerKw, 2)} × ${formatEquationNumber(eqPdf.opHours, 0)}`,
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 4],
+                        alignment: 'left',
+                        fontSize: 11
+                      });
+                      content.push({
+                        text: `= ${formatEquationNumber(eqPdf.energyKwh, 0)} kWh`,
+                        style: 'bodyText',
+                        margin: [0, 0, 0, 10],
+                        alignment: 'left',
+                        fontSize: 11
+                      });
+                    } else {
+                      content.push({
+                        text: 'Power (W) is calculated as V × I × PF where voltage, current, and power factor are recorded for each device.',
+                        style: 'bodyText',
+                        margin: [0, 4, 0, 10],
+                        fontSize: 10,
+                        alignment: 'left'
+                      });
+                    }
                   }
 
                   // Add summary table
@@ -3028,7 +3611,7 @@ export default function DocumentEditor() {
                     ? deviceCategorySankeyDataUrls.get(categoryId)
                     : deviceCategoryChartDataUrls.get(categoryId);
                   
-                  if (chartDataUrl) {
+                  if (chartDataUrl && !isCoolingRoomPdf) {
                     figureCounter++;
                     const figureCaption = `${categoryName} Consumption`;
                     const figureLabel = `Figure ${figureCounter}: ${figureCaption}`;

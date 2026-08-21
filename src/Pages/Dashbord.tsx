@@ -1,8 +1,21 @@
 import React from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "react-query";
 import { getAuthHeaders } from "../utils/auth";
 import PageTitle from "../Components/PageTitle";
 import { getApiUrl } from "../utils/apiConfig";
+
+const buttonStyle: React.CSSProperties = {
+  backgroundColor: "#D8EFD3",
+  border: "1px solid #000",
+  padding: "25px 25px",
+  cursor: "pointer",
+  flexGrow: 1,
+  textAlign: "center",
+  textDecoration: "none",
+  color: "inherit",
+  display: "block",
+};
 
 const fetchData = async (endPoint: string) => {
   const response = await fetch(`${getApiUrl()}/${endPoint}`, {
@@ -38,61 +51,21 @@ function Dashbord() {
       <PageTitle title="Dashboard" />
       <h1>System Dashboard</h1>
       <div style={{ marginTop: "20px", display: "flex", gap: "10px", borderRadius: "15px", border:"1px solid #ccc", padding: "20px" }}>
-        <button
-          style={{
-            backgroundColor: "#D8EFD3", // Light gray for button appearance
-            border: "1px solid #000", // Border for a cleaner look
-            padding: "25px 25px",
-            cursor: "pointer",
-            flexGrow: "1"
-          }}
-        >
+        <Link to="/admin/settings/device_categories" style={buttonStyle}>
           Add new device category (system)
-        </button>
-        <button
-          style={{
-            backgroundColor: "#D8EFD3", // Light gray for button appearance
-            border: "1px solid #000", // Border for a cleaner look
-            padding: "25px 25px",
-            cursor: "pointer",
-            flexGrow: "1"
-          }}
-        >
+        </Link>
+        <Link to="/admin/manage-devices" style={buttonStyle}>
           Manage devices
-        </button>
-        <button
-          style={{
-            backgroundColor: "#D8EFD3", // Light gray for button appearance
-            border: "1px solid #000", // Border for a cleaner look
-            padding: "25px 25px",
-            cursor: "pointer",
-            flexGrow: "1"
-          }}
-        >
+        </Link>
+        <Link to="/properties/add" style={buttonStyle}>
           Add new Property
-        </button>
-        <button
-          style={{
-            backgroundColor: "#D8EFD3", // Light gray for button appearance
-            border: "1px solid #000", // Border for a cleaner look
-            padding: "25px 25px",
-            cursor: "pointer",
-            flexGrow: "1"
-          }}
-        >
+        </Link>
+        <Link to="/admin/templates" style={buttonStyle}>
           Add Templates
-        </button>
-        <button
-          style={{
-            backgroundColor: "#D8EFD3", // Light gray for button appearance
-            border: "1px solid #000", // Border for a cleaner look
-            padding: "25px 25px",
-            cursor: "pointer",
-            flexGrow: "1"
-          }}
-        >
+        </Link>
+        <Link to="/admin/abbreviations" style={buttonStyle}>
           Manage Abbriviations
-        </button>
+        </Link>
       </div>
       <div style={{ marginTop: "20px", display: "flex", gap: "10px", borderRadius: "15px", border:"1px solid #ccc", padding: "20px" }}>
       <div
